@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -65,31 +66,52 @@ func (s *Store) init() error {
 	return tx.Commit()
 }
 func (s *Store) addUser(name, role string) (User, string, error) {
+	token := id("vp_")
+	u, err := s.issueCredential(name, role, token, false)
+	if err != nil {
+		return User{}, "", err
+	}
+	return u, token, nil
+}
+
+func (s *Store) issueCredential(name, role, token string, allowExisting bool) (User, error) {
 	if blank(name) || !oneOf(role, "admin", "contributor", "reviewer", "verifier", "machine") {
-		return User{}, "", invalid("name and valid role required")
+		return User{}, invalid("name and valid role required")
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
-		return User{}, "", err
+		return User{}, err
 	}
 	defer tx.Rollback()
 	u := User{ID: id("u_"), Name: name, Role: role}
 	res, err := tx.Exec(`INSERT INTO users VALUES (?,?,?) ON CONFLICT(name) DO NOTHING`, u.ID, u.Name, u.Role)
 	if err != nil {
-		return User{}, "", err
+		return User{}, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
-		return User{}, "", err
-	} else if n == 0 {
-		return User{}, "", conflict("that identity name is in use")
+	n, err := res.RowsAffected()
+	if err != nil {
+		return User{}, err
 	}
-	token := id("vp_")
+	if n == 0 {
+		if !allowExisting {
+			return User{}, conflict("that identity name is in use")
+		}
+		err = tx.QueryRow(`SELECT id,role FROM users WHERE name=?`, name).Scan(&u.ID, &u.Role)
+		if err != nil {
+			return User{}, err
+		}
+		if u.ID == "system" || strings.HasPrefix(u.ID, "dev_") {
+			return User{}, conflict("that name belongs to a built-in identity")
+		}
+		if u.Role != role {
+			return User{}, conflict("existing identity has role " + u.Role)
+		}
+	}
 	_, err = tx.Exec(`INSERT INTO credentials(hash,user_id) VALUES (?,?)`, digest([]byte(token)), u.ID)
 	if err != nil {
-		return User{}, "", err
+		return User{}, err
 	}
-	err = tx.Commit()
-	return u, token, err
+	return u, tx.Commit()
 }
 func (s *Store) devUsers() error {
 	for _, r := range []string{"admin", "contributor", "reviewer", "verifier", "machine"} {

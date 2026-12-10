@@ -30,7 +30,7 @@ For credential-based access, create identities with the operator CLI, then run w
 ./verepool serve
 ```
 
-Paste the relevant credential into the login form or supply `VEREPOOL_TOKEN` to the CLI. Credential files are created with mode 0600; the database stores only credential hashes. `revoke -user USER_ID` revokes all credentials for an identity. Visitors can follow the campaign from the home page. It shows task and proposal titles, contributing display names, stages, experiment outcomes and review verdicts. Members can open the full records and download raw artifacts.
+Paste the relevant credential into the login form or supply `VEREPOOL_TOKEN` to the CLI. To issue another credential for an existing identity, use the same name and role with a new output filename. Previously issued credentials stay valid until revoked. Credential files are created with mode 0600; the database stores only credential hashes. `revoke -user USER_ID` revokes all credentials for an identity. Visitors can follow the campaign from the home page. It shows task and proposal titles, contributing display names, stages, experiment outcomes and review verdicts. Members can open the full records and download raw artifacts.
 
 ## Run with Docker Compose
 

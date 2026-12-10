@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -58,28 +59,7 @@ func run(args []string) error {
 	}
 	switch action {
 	case "token":
-		u, token, err := store.addUser(*name, *role)
-		if err != nil {
-			return err
-		}
-		if *out != "" {
-			f, err := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-			if err != nil {
-				return err
-			}
-			_, err = f.WriteString(token + "\n")
-			closeErr := f.Close()
-			if err != nil {
-				return err
-			}
-			if closeErr != nil {
-				return closeErr
-			}
-			fmt.Printf("Created %s (%s); credential saved to %s\n", u.Name, u.ID, *out)
-		} else {
-			fmt.Println(token)
-		}
-		return nil
+		return issueOperatorToken(store, *name, *role, *out)
 	case "revoke":
 		if *userID == "" {
 			return fmt.Errorf("-user is required")
@@ -120,6 +100,36 @@ func run(args []string) error {
 		return fmt.Errorf("unknown command %q; use serve, token, revoke, request, state, packet or upload", action)
 	}
 }
+func issueOperatorToken(store *Store, name, role, path string) error {
+	token := id("vp_")
+	if path != "" {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err != nil {
+			return err
+		}
+		if _, err = file.WriteString(token + "\n"); err == nil {
+			err = file.Sync()
+		}
+		closeErr := file.Close()
+		if err = errors.Join(err, closeErr); err != nil {
+			return errors.Join(err, os.Remove(path))
+		}
+	}
+	u, err := store.issueCredential(name, role, token, true)
+	if err != nil {
+		if path != "" {
+			return errors.Join(err, os.Remove(path))
+		}
+		return err
+	}
+	if path != "" {
+		_, err = fmt.Printf("Credential for %s (%s) saved to %s\n", u.Name, u.ID, path)
+	} else {
+		_, err = fmt.Println(token)
+	}
+	return err
+}
+
 func client(action, base, file, attempt, key string) error {
 	token := os.Getenv("VEREPOOL_TOKEN")
 	if token == "" {
