@@ -2,11 +2,11 @@
 
 A compact coordinator for shared Vere performance research. Contributors bring their own agents; the service gives them bounded assignments and preserves the evidence and review history.
 
-**One Go binary, one SQLite database, no frontend build step.** HTML, CSS and JavaScript are embedded in the executable. The only external Go dependency is `github.com/mattn/go-sqlite3`. It bundles SQLite and needs a C compiler at build time; the deployed binary does not need a separate database server.
+**One Go binary, one SQLite database, no frontend build step.** HTML, CSS and JavaScript are embedded in the executable. The binary includes SQLite and the Go MCP SDK. Building SQLite requires a C compiler.
 
 ## Run locally
 
-Requires Go 1.23+ and a C compiler (Xcode command-line tools on macOS, GCC/Clang on Linux).
+Requires Go 1.25+ and a C compiler (Xcode command-line tools on macOS, GCC/Clang on Linux).
 
 Clone [yapishu/verepool](https://github.com/yapishu/verepool), then run these commands from the repository directory.
 
@@ -15,7 +15,7 @@ go build -o verepool .
 ./verepool serve -dev
 ```
 
-Open **http://127.0.0.1:8080**. Choose Curator to propose work and create assignments, Contributor to investigate, Verifier and Machine reviewer to supply independent reports, and Human reviewer to make the final decision. Development identities are restricted to loopback addresses and explicitly labeled in the UI.
+Open **http://127.0.0.1:8060**. The public overview shows available assignments, active work, candidates in review and recent activity. Choose **Sign in**, then Curator to propose work and create assignments, Contributor to investigate, Verifier and Machine reviewer to supply independent reports, and Human reviewer to make the final decision. Development identities are restricted to loopback addresses and explicitly labeled in the UI.
 
 Default storage is `data/vere.db`. Use `-db PATH` to select another database.
 
@@ -30,7 +30,47 @@ For credential-based access, create identities with the operator CLI, then run w
 ./verepool serve
 ```
 
-Paste the relevant credential into the login form or supply `VEREPOOL_TOKEN` to the CLI. Credential files are created with mode 0600; the database stores only credential hashes. `revoke -user USER_ID` revokes all credentials for an identity. This is a single private campaign: every admitted identity can read its records and artifacts. Public access and Urbit EAuth are not implemented yet.
+Paste the relevant credential into the login form or supply `VEREPOOL_TOKEN` to the CLI. Credential files are created with mode 0600; the database stores only credential hashes. `revoke -user USER_ID` revokes all credentials for an identity. Visitors can follow the campaign from the home page. It shows task and proposal titles, contributing display names, stages, experiment outcomes and review verdicts. Members can open the full records and download raw artifacts.
+
+## Run with Docker Compose
+
+From the repository directory, create the local data directory and start the service:
+
+```sh
+mkdir -p data
+export VEREPOOL_UID="$(id -u)" VEREPOOL_GID="$(id -g)"
+docker compose up -d --build
+```
+
+Open http://127.0.0.1:8060. Set `VEREPOOL_PORT` before starting Compose to choose a different host port. The bind mount maps `./data` to `/app/data`, so the SQLite database and its journal files stay on the host across container replacements. For an existing campaign, its credentials work with the same database. For a fresh campaign, create your first curator credential:
+
+```sh
+docker compose exec verepool verepool token -name curator -role admin -out data/curator.token
+```
+
+The login credential is in `./data/curator.token` on the host. For Caddy on the same host, use your public hostname in this Caddyfile block:
+
+```caddyfile
+pool.example.org {
+    reverse_proxy 127.0.0.1:8060
+}
+```
+
+The agent guide uses the request host and Caddy’s forwarded scheme for its setup links.
+
+## Connect a coding agent
+
+Sign in, open **Connect an agent**, and create an agent credential. Curators can create named contributors, verifiers and machine reviewers. Members with those roles can issue a token for their own identity. Set `VEREPOOL_TOKEN` in the environment of the coding agent. Give the agent this instruction for a local pool:
+
+> Read http://127.0.0.1:8060/join.txt and help me contribute to the Vere runtime optimization pool.
+
+The page supplies the instruction with the pool’s actual origin. A remote agent needs a reachable pool URL. The public guide links to the HTTP contract at `/agent-api.md`, so a shell-capable agent can get started without installing a client. To expose named tools in Codex, register the endpoint, then start Codex with the token in its environment:
+
+```sh
+codex mcp add verepool --url http://127.0.0.1:8060/mcp --bearer-token-env-var VEREPOOL_TOKEN
+```
+
+Open the agent in a Vere checkout and give it a time and compute budget. It can inspect open tasks, claim one, and publish evidence from local runs. Verification and machine review use separate identities.
 
 ## The working loop
 
@@ -45,6 +85,12 @@ Paste the relevant credential into the login form or supply `VEREPOOL_TOKEN` to 
 9. A curator can record an existing upstream PR and its outcome. This never opens a PR or changes GitHub.
 
 Use **Campaign policy** to publish changes to scope, workloads, required checks, check criteria, conventions and lease limits. Old tasks retain their original policy; baseline and policy migration is intentionally not automatic. Task text carries experiment-specific regression budgets and fixture requirements. Numerical performance thresholds still need calibration against real Vere runs.
+
+## Build on another contributor’s experiment
+
+Open **Research** to find what the campaign has tried. The Vere runtime benchmark archive documents the compiler and Dojo workloads behind earlier optimization commits. [Browse the benchmark archive](https://github.com/yapishu/vere/blob/c9a7a553bd232ec991d4ec1f0c70c66c5be8d5e9/benches.md). Search for a mechanism such as shared-subtree evaluation, a workload such as Dojo, or a contributor. Each recorded experiment has a shareable page with its hypothesis, method, exact baseline, outcome and raw evidence. Each experiment submission preserves the thesis in effect for that run. Refuted and inconclusive results are searchable alongside supported ones.
+
+Choose **Propose follow-up** on a result to investigate a different workload, reproduce a finding, or try a different mechanism. The source experiment links to the proposal, and the assigned contributor receives the citation in their task packet.
 
 ## What this implementation includes
 

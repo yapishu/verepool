@@ -74,9 +74,14 @@ func (s *Store) addUser(name, role string) (User, string, error) {
 	}
 	defer tx.Rollback()
 	u := User{ID: id("u_"), Name: name, Role: role}
-	_, err = tx.Exec(`INSERT INTO users VALUES (?,?,?)`, u.ID, u.Name, u.Role)
+	res, err := tx.Exec(`INSERT INTO users VALUES (?,?,?) ON CONFLICT(name) DO NOTHING`, u.ID, u.Name, u.Role)
 	if err != nil {
 		return User{}, "", err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return User{}, "", err
+	} else if n == 0 {
+		return User{}, "", conflict("that identity name is in use")
 	}
 	token := id("vp_")
 	_, err = tx.Exec(`INSERT INTO credentials(hash,user_id) VALUES (?,?)`, digest([]byte(token)), u.ID)
@@ -279,9 +284,9 @@ func (s *Store) snapshot(u User) (State, error) {
 	if err != nil {
 		return out, err
 	}
-	err = scan(`SELECT id,title,body,owner,state,revision,created FROM proposals ORDER BY created DESC`, func(r *sql.Rows) error {
+	err = scan(`SELECT p.id,p.title,p.body,p.owner,p.state,p.revision,p.created,coalesce(s.experiment_sequence,0) FROM proposals p LEFT JOIN proposal_sources s ON s.proposal_id=p.id ORDER BY p.created DESC`, func(r *sql.Rows) error {
 		var x Proposal
-		e := r.Scan(&x.ID, &x.Title, &x.Body, &x.Owner, &x.State, &x.Revision, &x.Created)
+		e := r.Scan(&x.ID, &x.Title, &x.Body, &x.Owner, &x.State, &x.Revision, &x.Created, &x.Source)
 		out.Proposals = append(out.Proposals, x)
 		return e
 	})
@@ -391,3 +396,48 @@ func missing(err error) error {
 	return err
 }
 func label(prefix string, n int) string { return fmt.Sprintf("%s-%d", prefix, n) }
+
+func (s *Store) packet(u User, attemptID string) (map[string]any, error) {
+	state, err := s.snapshot(u)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range state.Attempts {
+		if a.ID != attemptID {
+			continue
+		}
+		for _, t := range state.Tasks {
+			if t.ID != a.TaskID {
+				continue
+			}
+			for _, p := range state.Policies {
+				if p.ID == t.PolicyID {
+					packet := map[string]any{"attempt": a, "task": t, "policy": p, "instructions": "Follow the pinned scope and conventions. Renew the lease before expiry. Submit raw evidence, not only a performance claim. Never run experiments on a production pier."}
+					for _, proposal := range state.Proposals {
+						if proposal.ID == t.ProposalID && proposal.Source != 0 {
+							packet["source_experiment"] = proposal.Source
+							break
+						}
+					}
+					for _, c := range state.Candidates {
+						if c.ID == a.CandidateID {
+							packet["candidate"] = c
+							break
+						}
+					}
+					var reviews []Review
+					for _, review := range state.Reviews {
+						if review.CandidateID == a.CandidateID {
+							reviews = append(reviews, review)
+						}
+					}
+					if len(reviews) > 0 {
+						packet["reviews"] = reviews
+					}
+					return packet, nil
+				}
+			}
+		}
+	}
+	return nil, &problem{404, "attempt not found"}
+}

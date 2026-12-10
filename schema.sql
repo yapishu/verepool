@@ -44,4 +44,9 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE TABLE IF NOT EXISTS commands (
  actor TEXT NOT NULL REFERENCES users(id), key TEXT NOT NULL, request_hash TEXT NOT NULL, response TEXT NOT NULL, PRIMARY KEY(actor,key)
 );
+CREATE INDEX IF NOT EXISTS events_by_action_sequence ON events(action,sequence);
+CREATE INDEX IF NOT EXISTS thesis_by_attempt ON events(entity,sequence) WHERE action='thesis';
+CREATE TABLE IF NOT EXISTS proposal_sources (
+ proposal_id TEXT PRIMARY KEY REFERENCES proposals(id), experiment_sequence INTEGER NOT NULL REFERENCES events(sequence)
+);
 PRAGMA user_version = 1;

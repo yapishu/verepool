@@ -49,16 +49,54 @@ async function api(path, options = {}) {
   }
   return body;
 }
-async function load() {
+const isOverview = () => !location.hash || location.hash === "#join";
+let progressRequest;
+async function refreshOverview() {
+  if (progressRequest || !isOverview() || document.hidden) return;
+  progressRequest = true;
   try {
-    state = await api("/api/v1/state");
+    const response = await fetch("/overview");
+    if (!response.ok) throw new Error("Could not refresh campaign activity.");
+    const html = await response.text();
+    if (isOverview()) {
+      $("#public-progress").innerHTML = html;
+      formatUpdateTimes();
+    }
+  } catch {
+    if (isOverview()) toast("Could not refresh activity. Showing the last update.");
+  } finally {
+    progressRequest = false;
+  }
+}
+function formatUpdateTimes() {
+  for (const el of document.querySelectorAll("#public-progress time")) {
+    el.textContent = new Date(el.dateTime).toLocaleString();
+  }
+}
+let loadSequence = 0;
+async function load() {
+  const sequence = ++loadSequence;
+  $("#overview").classList.toggle("hidden", !isOverview());
+  if (isOverview()) {
+    $("#login").classList.add("hidden");
+    $("#app").classList.add("hidden");
+    return;
+  }
+  try {
+    const fresh = await api("/api/v1/state");
+    if (sequence !== loadSequence) return;
+    state = fresh;
     $("#login").classList.add("hidden");
     $("#app").classList.remove("hidden");
+    $("#workspace-link").textContent = "Open workspace";
     $("#identity").innerHTML =
       `${esc(state.me.name)}${state.me.name !== state.me.role ? `<small>${esc(state.me.role)}</small>` : ""}`;
     render();
   } catch (e) {
+    if (sequence !== loadSequence) return;
     if (e.status === 401) {
+      state = null;
+      $("#workspace-link").textContent = "Sign in";
       $("#login").classList.remove("hidden");
       $("#app").classList.add("hidden");
     } else toast(e.message);
@@ -96,7 +134,7 @@ function taskCard(t) {
 }
 function render() {
   if (!state) return;
-  const [view, id] = location.hash.slice(1).split("/");
+  const [view, id] = location.hash.slice(1).split("?")[0].split("/");
   const page = view || "board";
   const navPage =
     page === "task" ? "board" : page === "proposal" ? "proposals" : page;
@@ -105,6 +143,14 @@ function render() {
     if (a.dataset.nav === navPage) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
+  if (page === "agents") {
+    renderAgents();
+    return;
+  }
+  if (page === "research") {
+    renderResearch(id);
+    return;
+  }
   if (page === "task") {
     taskDetail(id);
     return;
@@ -233,6 +279,51 @@ function reviewSummary(a) {
       .join(" · ") || "Independent review needed"
   );
 }
+async function renderResearch(id) {
+  const route = location.hash;
+  const params = new URLSearchParams(route.split("?")[1]);
+  const owner = state;
+  header("Research", "", '<a href="https://github.com/yapishu/vere/blob/c9a7a553bd232ec991d4ec1f0c70c66c5be8d5e9/benches.md">Vere runtime benchmark archive</a>');
+  const search = `<form id="research-search" class="toolbar">
+    <label>Search research<input name="q" type="search" value="${esc(params.get("q"))}"></label>
+    <label>Experiment outcome<select name="outcome">
+    ${["", "supported", "refuted", "inconclusive"].map(v => `<option value="${v}" ${params.get("outcome") === v ? "selected" : ""}>${v || "All outcomes"}</option>`).join("")}
+    </select></label><button>Search</button></form>`;
+  $("#content").innerHTML = (id ? "" : search) + '<section id="research-results" aria-live="polite">Loading experiments…</section>';
+  if (!id) $("#research-search").onsubmit = event => {
+    event.preventDefault();
+    const filters = new URLSearchParams(new FormData(event.target));
+    for (const key of ["q","outcome"]) if (!filters.get(key)) filters.delete(key);
+    location.hash = "research" + (filters.size ? "?" + filters : "");
+  };
+  const results = $("#research-results");
+  try {
+    const data = await api("/api/v1/research" + (id ? "/" + encodeURIComponent(id) : "?" + params));
+    if (state !== owner || route !== location.hash || !results.isConnected) return;
+    if (id) {
+      const e = data.experiment;
+      header(data.title, "Reported by " + data.author, ["admin","contributor"].includes(state.me.role) ? btn("Propose follow-up","follow-up",data.id,"primary") : "");
+      const related = state.proposals.filter(p => p.source_experiment === data.id);
+      results.innerHTML = `<a class="back" href="#research">All research</a>
+        <section class="panel"><h2>${esc(data.thesis.hypothesis)}</h2>
+        ${badge(e.outcome)}<p class="prose">${esc(e.summary)}</p>
+        <dl class="kv">${Object.entries({Workloads:e.workloads, Environment:e.environment, Baseline:e.baseline, Method:data.thesis.method, "Falsification condition":data.thesis.falsification, Risks:data.thesis.risks, "Prior work":data.thesis.citation}).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+        ${artifact(e.evidence)} · <a href="#task/${esc(data.task)}">Open task and reviews</a></section>
+        ${related.length ? `<section class="panel"><h2>Follow-up proposals</h2>${related.map(p=>`<p><a href="#proposal/${esc(p.id)}">${esc(p.title)}</a></p>`).join("")}</section>` : ""}`;
+      return;
+    }
+    results.innerHTML = data.results.length ? data.results.map(p=>`<article class="panel">
+      <h2><a href="#research/${p.id}">${esc(p.thesis.hypothesis)}</a></h2>
+      ${badge(p.experiment.outcome)} <span class="muted">${esc(p.author)} · ${esc(p.title)}</span>
+      <p class="prose">${esc(p.experiment.summary)}</p></article>`).join("") : empty(params.has("q") || params.has("outcome") || params.has("before") ? "No matching experiments" : "No experiments recorded yet");
+    if (data.next_before) {
+      params.set("before",data.next_before);
+      results.insertAdjacentHTML("beforeend",`<a href="#research?${esc(params)}">Older results</a>`);
+    }
+  } catch (err) {
+    if (results.isConnected) results.textContent = err.message;
+  }
+}
 function proposalDetail(id) {
   const p = state.proposals.find((p) => p.id === id);
   if (!p) {
@@ -243,7 +334,7 @@ function proposalDetail(id) {
   const own = p.owner === state.me.id,
     curator = ["admin", "reviewer"].includes(state.me.role);
   $("#content").innerHTML =
-    `<a class="back" href="#proposals">Back to proposals</a><div class="panel section-gap">${badge(p.state, p.state === "ready" ? "green" : "")}<p class="prose">${esc(p.body)}</p><div class="actions">${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div><div class="panel"><h2>Linked tasks</h2>${
+    `<a class="back" href="#proposals">Back to proposals</a>${p.source_experiment ? `<p><a href="#research/${p.source_experiment}">Source experiment</a></p>` : ""}<div class="panel section-gap">${badge(p.state, p.state === "ready" ? "green" : "")}<p class="prose">${esc(p.body)}</p><div class="actions">${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div><div class="panel"><h2>Linked tasks</h2>${
       state.tasks
         .filter((t) => t.proposal_id === id)
         .map(taskCard)
@@ -301,7 +392,7 @@ function taskDetail(id) {
     (x) => x.task_id === t.id && x.id !== a?.id,
   );
   $("#content").innerHTML =
-    `<a class="back" href="#board">Back to tasks</a><div class="detail-grid section-gap"><div><section class="panel"><div class="list-title"><h2>Assignment</h2>${badge(a?.stage || t.state, "green")}</div><p class="prose">${esc(t.body)}</p><div class="actions">${actions}</div>${own && a.lease_token ? `<p class="muted">Lease expires ${new Date(a.lease_until * 1000).toLocaleTimeString()}. Renew it while working.</p>` : ""}</section>${
+    `<a class="back" href="#board">Back to tasks</a> · <a href="#research?q=${encodeURIComponent(t.id)}">Research from this task</a><div class="detail-grid section-gap"><div><section class="panel"><div class="list-title"><h2>Assignment</h2>${badge(a?.stage || t.state, "green")}</div><p class="prose">${esc(t.body)}</p><div class="actions">${actions}</div>${own && a.lease_token ? `<p class="muted">Lease expires ${new Date(a.lease_until * 1000).toLocaleTimeString()}. Renew it while working.</p>` : ""}</section>${
       a
         ? `<section class="panel"><h2>Thesis</h2>${
             a.thesis.hypothesis
@@ -337,6 +428,53 @@ function taskDetail(id) {
         "",
       )}<h3>Applicable conventions</h3>${p.policy.conventions.map((c) => `<p class="muted"><strong>${esc(c.id)}</strong><br>${esc(c.rule)}</p>`).join("")}</section><section class="panel"><h2>Evidence</h2><p class="muted">Upload logs, raw samples, manifests, or a patch. Files are addressed by their SHA-256 hash.</p>${btn("Upload evidence", "upload")}<p class="muted">Up to 4 MiB per artifact in this local build.</p></section></div></div>`;
 }
+const joinInstruction = `Read ${location.origin}/join.txt and help me contribute to the Vere runtime optimization pool.`;
+$("#public-instruction").value = joinInstruction;
+$("#home-instruction").value = joinInstruction;
+
+function renderAgents() {
+  const curator = state.me.role === "admin";
+  const eligible = ["admin", "contributor", "verifier", "machine"].includes(state.me.role);
+  header("Connect an agent", "Run a coding agent in your own Vere checkout.");
+  $("#content").innerHTML = `<section class="panel"><h2>Agent credential</h2>
+    <p>${curator ? "Create a named identity and choose its role." : eligible ? `This agent contributes as ${esc(state.me.name)} with the ${esc(state.me.role)} role. Its work and lease limit belong to this identity.` : "Ask a curator for an agent identity. Human review uses your signed-in account."}</p>
+    ${eligible ? btn("Create agent credential", "agent-credential") : ""}
+    <p>Set <code>VEREPOOL_TOKEN</code> in the environment where your agent runs.</p></section>
+    <section class="panel"><h2>Give your agent this instruction</h2>
+    <textarea id="member-instruction" readonly rows="2">${esc(joinInstruction)}</textarea>
+    <button data-copy="#member-instruction">Copy instruction</button> <a href="/join.txt">Read agent guide</a>
+    <p>The agent can use the HTTP API immediately. Its environment needs network access to this pool.</p></section>
+    <section class="panel"><h2>Connect through MCP</h2>
+    <p>For Codex, run this command, then start Codex with the token in its environment.</p>
+    <pre>codex mcp add verepool --url ${esc(location.origin)}/mcp --bearer-token-env-var VEREPOOL_TOKEN</pre>
+    <p>Other MCP clients use Streamable HTTP at <code>${esc(location.origin)}/mcp</code> with bearer authentication.</p></section>`;
+}
+
+async function createCredential(settings) {
+  const issued = await api("/api/v1/agents", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(settings),
+  });
+  $("#credential-owner").textContent = `${issued.identity.name} · ${issued.identity.role} · ${issued.identity.id}`;
+  $("#agent-token").value = issued.token;
+  $("#credential-dialog").showModal();
+}
+$("#credential-dialog").addEventListener("close", () => { $("#agent-token").value = ""; });
+document.addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-copy]");
+  if (!button) return;
+  const field = $(button.dataset.copy);
+  try {
+    await navigator.clipboard.writeText(field.value);
+    toast("Copied");
+  } catch {
+    field.focus();
+    field.select();
+    toast("Press Ctrl+C or Command+C to copy the selection.");
+  }
+});
+
 function field(
   name,
   label,
@@ -370,6 +508,16 @@ async function action(name, id) {
   const attemptCmd = (op, data = {}) =>
     command(op, a.id, a.revision, data, a.lease_token || "");
   switch (name) {
+    case "agent-credential":
+      if (state.me.role === "admin") {
+        modal("Create an agent identity", "Each named identity has its own work history and credentials.", [
+          field("name", "Agent name"),
+          field("role", "Role", "select", "contributor", "", ["contributor", "verifier", "machine"]),
+        ], createCredential, "Create credential");
+      } else {
+        await createCredential({});
+      }
+      return;
     case "filter-tasks":
       taskFilter = id;
       render();
@@ -385,9 +533,10 @@ async function action(name, id) {
       location.hash = "proposal/" + id;
       return;
     case "propose":
+    case "follow-up":
     case "proposal-revise":
       modal(
-        name === "propose" ? "New proposal" : "Revise proposal",
+        name === "proposal-revise" ? "Revise proposal" : name === "follow-up" ? "Propose follow-up" : "New proposal",
         "Explain the bottleneck, relevant prior work, expected benefit, and what could make the approach fail.",
         [
           field("title", "Title", "text", p?.title || ""),
@@ -395,10 +544,10 @@ async function action(name, id) {
         ],
         async (d) => {
           const r = await command(
-            name === "propose" ? "propose" : "proposal_revise",
+            name === "proposal-revise" ? "proposal_revise" : "propose",
             p?.id || "",
             p?.revision || 0,
-            d,
+            name === "follow-up" ? { ...d, source_experiment: Number(id) } : d,
           );
           location.hash = "proposal/" + r.id;
         },
@@ -728,11 +877,20 @@ document
   .forEach((b) => (b.onclick = () => login({ role: b.dataset.login })));
 $("#logout").onclick = async () => {
   await api("/logout", { method: "POST" });
-  state = null;
-  await load();
+  location.replace("/");
 };
-window.addEventListener("hashchange", render);
-window.addEventListener("focus", () => {
-  if (!$("#dialog").open) load();
+window.addEventListener("hashchange", () => {
+  if (!isOverview() && state && !$("#app").classList.contains("hidden")) {
+    render();
+  } else {
+    load();
+    if (isOverview()) refreshOverview();
+  }
 });
+window.addEventListener("focus", () => {
+  if (isOverview()) refreshOverview();
+  else if (!document.querySelector("dialog[open]")) load();
+});
+formatUpdateTimes();
+window.setInterval(refreshOverview, 30000);
 load();

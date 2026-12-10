@@ -708,3 +708,90 @@ dialog::backdrop {
       background-color 150ms ease-out;
   }
 }
+
+.public-main {
+  max-width: 1120px;
+}
+.public-bar {
+  justify-content: space-between;
+}
+.public-bar .account, .public-bar .wordmark {
+  margin-top: 0;
+}
+.public-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  margin: 1.5rem 0 2rem;
+}
+.public-header h1 {
+  font-size: clamp(1.7rem, 4vw, 2.75rem);
+}
+.public-header p {
+  font-size: 1rem;
+  max-width: 58ch;
+}
+.public-queues {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px;
+}
+.public-queue, .public-updates {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+}
+.public-queue h2 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.queue-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.public-queue ul, .public-updates ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.public-queue li {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+.public-queue small, .public-updates time {
+  display: block;
+  color: var(--muted);
+}
+.public-updates {
+  margin-top: 24px;
+}
+.public-updates li {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.public-updates li strong {
+  display: block;
+  font-weight: 600;
+}
+.public-updates li span, .public-updates time {
+  font-size: .875rem;
+}
+.public-updates li div:last-child {
+  text-align: right;
+}
+.public-join textarea {
+  max-width: 70ch;
+  min-height: 3.5rem;
+  margin: 6px 0 12px;
+}
+@media (max-width: 720px) {
+  .public-header { grid-template-columns: 1fr; }
+  .public-queues { grid-template-columns: 1fr; gap: 0; }
+  .public-queue p { margin-bottom: 0; }
+  .public-updates li { align-items: flex-start; }
+}

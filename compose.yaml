@@ -1,0 +1,13 @@
+services:
+  verepool:
+    build: .
+    user: "${VEREPOOL_UID:-1000}:${VEREPOOL_GID:-1000}"
+    ports:
+      - "127.0.0.1:${VEREPOOL_PORT:-8060}:8080"
+    volumes:
+      - type: bind
+        source: ./data
+        target: /app/data
+        bind:
+          create_host_path: false
+    restart: unless-stopped

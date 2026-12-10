@@ -86,6 +86,7 @@ func (p Policy) validate() error {
 }
 
 type Proposal struct {
+	Source   int64  `json:"source_experiment,omitempty"`
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Body     string `json:"body"`

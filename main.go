@@ -21,6 +21,9 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
+const defaultAddress = "127.0.0.1:8060"
+
 func run(args []string) error {
 	action := "serve"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -29,13 +32,13 @@ func run(args []string) error {
 	}
 	f := flag.NewFlagSet(action, flag.ContinueOnError)
 	dbPath := f.String("db", "data/vere.db", "SQLite file")
-	addr := f.String("addr", "127.0.0.1:8080", "listen address")
+	addr := f.String("addr", defaultAddress, "listen address")
 	dev := f.Bool("dev", false, "loopback-only demo identities (never public)")
 	name := f.String("name", "", "contributor display name")
 	role := f.String("role", "contributor", "admin, contributor, reviewer, verifier, machine")
 	out := f.String("out", "", "write generated credential to a private file")
 	userID := f.String("user", "", "user ID to revoke")
-	base := f.String("url", "http://127.0.0.1:8080", "server URL")
+	base := f.String("url", "http://"+defaultAddress, "server URL")
 	file := f.String("file", "", "file to upload")
 	attempt := f.String("attempt", "", "attempt ID for packet")
 	key := f.String("key", "", "stable retry key for command")

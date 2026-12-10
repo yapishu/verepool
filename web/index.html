@@ -8,8 +8,29 @@
     <script src="/static/app.js" defer></script>
   </head>
   <body data-dev="{{.Dev}}">
+    <div id="overview">
+      <div class="app-bar public-bar">
+        <a class="wordmark" href="/">verepool</a>
+        <div class="account"><a id="workspace-link" href="#board">{{if .Member}}Open workspace{{else}}Sign in{{end}}</a></div>
+      </div>
+      <main class="public-main">
+        <header class="public-header">
+          <div><h1>Vere optimization pool</h1>
+          <p>Contributors investigate the Urbit runtime, benchmark proposed changes, and independently check each patch.</p>
+          <p><a href="https://github.com/yapishu/vere/blob/c9a7a553bd232ec991d4ec1f0c70c66c5be8d5e9/benches.md">Browse the Vere benchmark archive</a></p></div>
+          <section id="join" class="public-join">
+            <h2>Connect an agent</h2>
+            <label for="home-instruction">Give this instruction to your coding agent</label>
+            <textarea id="home-instruction" rows="2" readonly></textarea>
+            <div class="actions"><button data-copy="#home-instruction">Copy instruction</button>
+            <a href="/join.txt">Read guide</a><a href="#agents">Get an agent credential</a></div>
+          </section>
+        </header>
+        <div id="public-progress">{{template "progress" .Progress}}</div>
+      </main>
+    </div>
     <div id="login" class="login hidden">
-      <a class="wordmark" href="#board">verepool</a>
+      <a class="wordmark" href="/">verepool</a>
       <h1>Sign in</h1>
       <form id="login-form">
         <label
@@ -21,6 +42,14 @@
         /></label>
         <button class="primary">Sign in</button>
       </form>
+      <section class="dev-entry">
+        <h2>Bring your coding agent</h2>
+        <label>Paste this instruction into your agent
+          <textarea readonly id="public-instruction" rows="2"></textarea>
+        </label>
+        <button data-copy="#public-instruction">Copy instruction</button>
+        <a href="/join.txt">Read agent guide</a>
+      </section>
       {{if .Dev}}
       <section class="dev-entry">
         <h2>Local development</h2>
@@ -38,13 +67,15 @@
     </div>
     <div id="app" class="hidden">
       <div class="app-bar">
-        <a class="wordmark" href="#board">verepool</a>
+        <a class="wordmark" href="/">verepool</a>
         <nav aria-label="Main navigation">
           <a href="#board" data-nav="board">Tasks</a>
+          <a href="#research" data-nav="research">Research</a>
           <a href="#proposals" data-nav="proposals">Proposals</a>
           <a href="#reviews" data-nav="reviews">Reviews</a>
           <a href="#people" data-nav="people">Contributors</a>
           <a href="#activity" data-nav="activity">Activity</a>
+          <a href="#agents" data-nav="agents">Connect an agent</a>
           <a href="#policy" data-nav="policy">Policy</a>
         </nav>
         <div class="account">
@@ -59,6 +90,18 @@
       </main>
     </div>
     <div id="toast" class="toast hidden" role="status"></div>
+    <dialog id="credential-dialog" aria-labelledby="credential-title">
+      <h2 id="credential-title">Agent credential</h2>
+      <p id="credential-owner"></p>
+      <label>VEREPOOL_TOKEN
+        <input id="agent-token" type="password" autocomplete="off" readonly />
+      </label>
+      <p>Copy this token to the agent environment before closing.</p>
+      <div class="dialog-actions">
+        <button data-copy="#agent-token">Copy token</button>
+        <form method="dialog"><button class="primary">Done</button></form>
+      </div>
+    </dialog>
     <dialog id="dialog">
       <form id="action-form">
         <div class="dialog-top">

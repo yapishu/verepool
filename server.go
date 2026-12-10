@@ -22,13 +22,18 @@ type Server struct {
 	dev   bool
 }
 
-func (s *Server) user(r *http.Request) (User, error) {
+func requestToken(r *http.Request) string {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token == "" {
 		if c, err := r.Cookie("vere_session"); err == nil {
 			token = c.Value
 		}
 	}
+	return token
+}
+
+func (s *Server) user(r *http.Request) (User, error) {
+	token := requestToken(r)
 	if token == "" {
 		return User{}, &problem{401, "Sign in to continue"}
 	}
@@ -68,12 +73,30 @@ func localHost(hostport string) bool {
 }
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
+	s.agentRoutes(mux)
 	assets, _ := fs.Sub(webFiles, "web")
-	tmpl := template.Must(template.ParseFS(webFiles, "web/index.html"))
+	tmpl := template.Must(template.ParseFS(webFiles, "web/index.html", "web/overview.html"))
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(assets))))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		progress, err := s.store.overview(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		_, authErr := s.user(r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := tmpl.Execute(w, map[string]bool{"Dev": s.dev}); err != nil {
+		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "Progress": progress}); err != nil {
+			log.Print(err)
+		}
+	})
+	mux.HandleFunc("GET /overview", func(w http.ResponseWriter, r *http.Request) {
+		progress, err := s.store.overview(r.Context())
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := tmpl.ExecuteTemplate(w, "progress", progress); err != nil {
 			log.Print(err)
 		}
 	})
@@ -117,6 +140,8 @@ func (s *Server) handler() http.Handler {
 		http.SetCookie(w, &http.Cookie{Name: "vere_session", Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("GET /api/v1/research", s.researchHandler)
+	mux.HandleFunc("GET /api/v1/research/{id}", s.researchHandler)
 	mux.HandleFunc("GET /api/v1/state", func(w http.ResponseWriter, r *http.Request) {
 		u, err := s.user(r)
 		if err != nil {
@@ -198,28 +223,12 @@ func (s *Server) handler() http.Handler {
 			fail(w, err)
 			return
 		}
-		state, err := s.store.snapshot(u)
+		packet, err := s.store.packet(u, r.PathValue("id"))
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		for _, a := range state.Attempts {
-			if a.ID != r.PathValue("id") {
-				continue
-			}
-			for _, t := range state.Tasks {
-				if t.ID != a.TaskID {
-					continue
-				}
-				for _, p := range state.Policies {
-					if p.ID == t.PolicyID {
-						writeJSON(w, 200, map[string]any{"attempt": a, "task": t, "policy": p, "instructions": "Follow the pinned scope and conventions. Renew the lease before expiry. Submit raw evidence, not only a performance claim. Never run experiments on a production pier."})
-						return
-					}
-				}
-			}
-		}
-		fail(w, &problem{404, "attempt not found"})
+		writeJSON(w, 200, packet)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")

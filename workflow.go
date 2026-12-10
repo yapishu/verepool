@@ -35,11 +35,11 @@ type Finding struct {
 type ReviewInput struct {
 	Target   string    `json:"target"`
 	Kind     string    `json:"kind"`
-	Check    string    `json:"check"`
+	Check    string    `json:"check,omitempty"`
 	Verdict  string    `json:"verdict"`
 	Summary  string    `json:"summary"`
 	Evidence string    `json:"evidence"`
-	Findings []Finding `json:"findings"`
+	Findings []Finding `json:"findings,omitempty"`
 }
 
 func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
@@ -77,7 +77,10 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if err := requireRole(u, "admin", "contributor"); err != nil {
 			return result, err
 		}
-		var d struct{ Title, Body string }
+		var d struct {
+			Title, Body string
+			Source      int64 `json:"source_experiment"`
+		}
 		if err := decode(c.Data, &d); err != nil {
 			return result, err
 		}
@@ -87,6 +90,19 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		result.ID = id("p_")
 		result.Revision = 1
 		_, err := tx.Exec(`INSERT INTO proposals VALUES (?,?,?,?,'review',1,?)`, result.ID, d.Title, d.Body, u.ID, stamp(now))
+		if err == nil && d.Source != 0 {
+			res, e := tx.Exec(`INSERT INTO proposal_sources SELECT ?,sequence FROM events WHERE sequence=? AND action='experiment'`, result.ID, d.Source)
+			if e != nil {
+				return result, e
+			}
+			n, e := res.RowsAffected()
+			if e != nil {
+				return result, e
+			}
+			if n != 1 {
+				return result, invalid("source_experiment must name a recorded experiment")
+			}
+		}
 		return result, err
 	case "proposal_revise", "proposal_decide":
 		var owner, state string

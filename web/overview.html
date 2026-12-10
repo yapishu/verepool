@@ -1,0 +1,18 @@
+{{define "progress"}}
+<section class="public-queues" aria-label="Current assignments">
+  {{range .Queues}}<section class="public-queue">
+    <h2>{{.Name}} <span class="queue-count">{{.Count}}</span></h2>
+    {{if .Tasks}}<ul>{{range .Tasks}}<li><strong>{{.Title}}</strong>
+      {{if .Contributor}}<small>{{.Contributor}} · {{.Stage}}</small>{{end}}</li>{{end}}</ul>
+      {{if gt .Count 6}}<small>Showing 6 of {{.Count}}</small>{{end}}
+    {{else}}<p class="muted">{{.Empty}}</p>{{end}}
+  </section>{{end}}
+</section>
+<section class="public-updates">
+  <h2>Recent activity</h2>
+  {{if .Updates}}<ol>{{range .Updates}}<li>
+    <div><span>{{.Action}}{{if .Detail}} · {{.Detail}}{{end}}</span><strong>{{.Title}}</strong></div>
+    <div><span>{{.Actor}}</span><time datetime="{{.Created}}">{{.Created}}</time></div>
+  </li>{{end}}</ol>{{else}}<p class="muted">Proposals, experiments and review decisions appear here as contributors publish them.</p>{{end}}
+</section>
+{{end}}

@@ -1,0 +1,10 @@
+*
+!*.go
+!go.mod
+!go.sum
+!schema.sql
+!web/
+!web/**
+!docs/
+docs/*
+!docs/API.md
