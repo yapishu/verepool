@@ -22,7 +22,7 @@ func main() {
 	}
 }
 
-const defaultAddress = "127.0.0.1:8060"
+const localAddress = "127.0.0.1:8060"
 
 func run(args []string) error {
 	action := "serve"
@@ -32,13 +32,13 @@ func run(args []string) error {
 	}
 	f := flag.NewFlagSet(action, flag.ContinueOnError)
 	dbPath := f.String("db", "data/vere.db", "SQLite file")
-	addr := f.String("addr", defaultAddress, "listen address")
+	addr := f.String("addr", "", "listen address (default :8060, loopback in development)")
 	dev := f.Bool("dev", false, "loopback-only demo identities (never public)")
 	name := f.String("name", "", "contributor display name")
 	role := f.String("role", "contributor", "admin, contributor, reviewer, verifier, machine")
 	out := f.String("out", "", "write generated credential to a private file")
 	userID := f.String("user", "", "user ID to revoke")
-	base := f.String("url", "http://"+defaultAddress, "server URL")
+	base := f.String("url", "http://"+localAddress, "server URL")
 	file := f.String("file", "", "file to upload")
 	attempt := f.String("attempt", "", "attempt ID for packet")
 	key := f.String("key", "", "stable retry key for command")
@@ -87,6 +87,12 @@ func run(args []string) error {
 		_, err = store.db.Exec(`UPDATE credentials SET revoked=1 WHERE user_id=?`, *userID)
 		return err
 	case "serve":
+		if *addr == "" {
+			*addr = ":8060"
+			if *dev {
+				*addr = localAddress
+			}
+		}
 		if *dev && !localHost(*addr) {
 			return fmt.Errorf("-dev requires a loopback listen address")
 		}

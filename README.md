@@ -42,7 +42,7 @@ export VEREPOOL_UID="$(id -u)" VEREPOOL_GID="$(id -g)"
 docker compose up -d --build
 ```
 
-Open http://127.0.0.1:8060. Set `VEREPOOL_PORT` before starting Compose to choose a different host port. The bind mount maps `./data` to `/app/data`, so the SQLite database and its journal files stay on the host across container replacements. For an existing campaign, its credentials work with the same database. For a fresh campaign, create your first curator credential:
+Compose publishes port `8060` on all host interfaces. Open `http://<staging-host>:8060` using the host’s IP address or DNS name. Set `VEREPOOL_PORT` before starting Compose to choose a different host port. The bind mount maps `./data` to `/app/data`, so the SQLite database and its journal files stay on the host across container replacements. For an existing campaign, its credentials work with the same database. For a fresh campaign, create your first curator credential:
 
 ```sh
 docker compose exec verepool verepool token -name curator -role admin -out data/curator.token
@@ -56,7 +56,7 @@ pool.example.org {
 }
 ```
 
-The agent guide uses the request host and Caddy’s forwarded scheme for its setup links.
+For Caddy on a different machine, use the Verepool host’s reachable IP address or DNS name as the upstream on port `8060`. The agent guide uses the request host and Caddy’s forwarded scheme for its setup links.
 
 ## Connect a coding agent
 
@@ -129,7 +129,7 @@ SQLite uses WAL mode, foreign keys, FULL synchronous durability, a busy timeout,
 
 The simplest backup is to stop the service cleanly and copy the database. While it is running, use SQLite's backup API or `.backup`, rather than copying only the main file and losing the WAL. Keep backups private: they contain evidence and review history. There is no Redis, object-storage account, container orchestration or required background service.
 
-The app defaults to loopback. Deployment behind TLS and a trusted proxy, session lifecycle/rate limits, workload isolation, and EAuth integration require a separate operational pass before opening participation. Never enable `-dev` on a public deployment. Verification should run on a separate isolated machine without this database or application secrets.
+The server listens on all interfaces on port `8060` by default. Development mode binds to loopback. Deployment behind TLS and a trusted proxy, session lifecycle/rate limits, workload isolation, and EAuth integration require a separate operational pass before opening participation. Never enable `-dev` on a public deployment. Verification should run on a separate isolated machine without this database or application secrets.
 
 ## Development
 
