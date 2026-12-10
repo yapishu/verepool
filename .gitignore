@@ -1,0 +1,10 @@
+/data/
+/verepool
+/vere-lab
+*.db
+*.db-shm
+*.db-wal
+*.token
+.env
+.env.*
+.DS_Store

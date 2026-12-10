@@ -1,0 +1,359 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fixture struct {
+	s                                                 *Store
+	admin, author, other, verifier, machine, reviewer User
+	now                                               time.Time
+	task                                              string
+}
+
+func setup(t *testing.T) *fixture {
+	t.Helper()
+	s, err := openStore(filepath.Join(t.TempDir(), "test.db"))
+	must(t, err)
+	t.Cleanup(func() { s.db.Close() })
+	must(t, s.init())
+	f := &fixture{s: s, now: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)}
+	s.now = func() time.Time { return f.now }
+	for role, dest := range map[string]*User{"admin": &f.admin, "contributor": &f.author, "reviewer": &f.reviewer, "verifier": &f.verifier, "machine": &f.machine} {
+		u, _, e := s.addUser(role, role)
+		must(t, e)
+		*dest = u
+	}
+	f.other, _, err = s.addUser("other", "contributor")
+	must(t, err)
+	return f
+}
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+func cmd(t *testing.T, f *fixture, u User, op, id string, rev int, data any, lease string) Result {
+	t.Helper()
+	r, err := f.s.command(context.Background(), u, idKey(), Command{op, id, rev, lease, json.RawMessage(jsonText(data))})
+	must(t, err)
+	return r
+}
+func idKey() string { return id("test_") }
+func (f *fixture) taskReady(t *testing.T) string {
+	t.Helper()
+	p := cmd(t, f, f.author, "propose", "", 0, map[string]string{"title": "Investigate dispatch", "body": "A falsifiable idea with a bounded scope."}, "")
+	cmd(t, f, f.admin, "proposal_decide", p.ID, 1, map[string]string{"decision": "ready", "reason": "Worth measuring"}, "")
+	r := cmd(t, f, f.admin, "task", "", 0, map[string]any{"proposal": p.ID, "title": "Measure dispatch", "body": "Preserve Nock semantics and inspect resource costs.", "baseline": strings.Repeat("a", 40)}, "")
+	f.task = r.ID
+	return r.ID
+}
+func (f *fixture) attempt(t *testing.T, id string) Attempt {
+	t.Helper()
+	state, err := f.s.snapshot(f.author)
+	must(t, err)
+	for _, a := range state.Attempts {
+		if a.ID == id {
+			return a
+		}
+	}
+	t.Fatal("attempt missing")
+	return Attempt{}
+}
+func (f *fixture) acmd(t *testing.T, u User, op, id string, d any) Result {
+	t.Helper()
+	a := f.attempt(t, id)
+	return cmd(t, f, u, op, id, a.Revision, d, a.LeaseToken)
+}
+func (f *fixture) artifact(t *testing.T) string {
+	t.Helper()
+	h, err := f.s.upload(f.author, []byte("test fixture raw evidence; not a real benchmark result"), "text/plain")
+	must(t, err)
+	return h
+}
+func (f *fixture) candidate(t *testing.T) string {
+	t.Helper()
+	r := cmd(t, f, f.author, "claim", f.taskReady(t), 0, map[string]any{}, "")
+	f.acmd(t, f.author, "thesis", r.ID, Thesis{"reduce dispatch work", "paper section 2", "paired test", "no useful effect", "sharing and error traces"})
+	f.acmd(t, f.author, "experiment", r.ID, Experiment{"supported", "Fixture only", f.artifact(t), "test hardware", "fixture 1", strings.Repeat("a", 40)})
+	f.acmd(t, f.author, "candidate", r.ID, Patch{strings.Repeat("b", 40), f.artifact(t), "Fixture patch"})
+	return r.ID
+}
+func (f *fixture) target(t *testing.T, aID string) string {
+	state, err := f.s.snapshot(f.author)
+	must(t, err)
+	a := f.attempt(t, aID)
+	for _, c := range state.Candidates {
+		if c.ID == a.CandidateID {
+			return c.Target
+		}
+	}
+	t.Fatal("candidate missing")
+	return ""
+}
+func (f *fixture) pass(t *testing.T, aID string) {
+	target := f.target(t, aID)
+	for _, check := range defaultPolicy().RequiredChecks {
+		f.acmd(t, f.verifier, "review", aID, ReviewInput{Target: target, Kind: "verification", Check: check, Verdict: "pass", Summary: "Test fixture pass", Evidence: f.artifact(t)})
+	}
+	f.acmd(t, f.machine, "review", aID, ReviewInput{Target: target, Kind: "machine", Verdict: "pass", Summary: "Test fixture reviewed", Evidence: f.artifact(t)})
+	f.acmd(t, f.author, "advance", aID, map[string]any{})
+}
+func reject(t *testing.T, f *fixture, u User, c Command, status int) {
+	t.Helper()
+	_, err := f.s.command(context.Background(), u, idKey(), c)
+	p, ok := err.(*problem)
+	if !ok || p.Status != status {
+		t.Fatalf("wanted status %d, got %v", status, err)
+	}
+}
+func TestReviewRevisionAndAcceptance(t *testing.T) {
+	f := setup(t)
+	aID := f.candidate(t)
+	a := f.attempt(t, aID)
+	reject(t, f, f.author, Command{"advance", a.ID, a.Revision, "", []byte(`{}`)}, 422)
+	f.pass(t, aID)
+	oldTarget := f.target(t, aID)
+	f.acmd(t, f.reviewer, "review", aID, ReviewInput{Target: oldTarget, Kind: "human", Verdict: "evidence", Summary: "Need retained sharing measurements"})
+	f.acmd(t, f.author, "resume", aID, map[string]any{})
+	f.acmd(t, f.author, "experiment", aID, Experiment{"supported", "New raw measurements", f.artifact(t), "test hardware", "fixture 1 plus sharing", strings.Repeat("a", 40)})
+	f.acmd(t, f.author, "candidate", aID, Patch{strings.Repeat("c", 40), f.artifact(t), "Revised fixture"})
+	a = f.attempt(t, aID)
+	reject(t, f, f.author, Command{"advance", a.ID, a.Revision, "", []byte(`{}`)}, 422)
+	reject(t, f, f.verifier, Command{"review", a.ID, a.Revision, "", []byte(jsonText(ReviewInput{Target: oldTarget, Kind: "verification", Check: "correctness", Verdict: "pass", Summary: "Old target", Evidence: f.artifact(t)}))}, 409)
+	f.pass(t, aID)
+	f.acmd(t, f.reviewer, "review", aID, ReviewInput{Target: f.target(t, aID), Kind: "human", Verdict: "accept", Summary: "Evidence meets the pinned task requirements"})
+	if a = f.attempt(t, aID); a.Stage != "accepted" {
+		t.Fatalf("stage %s", a.Stage)
+	}
+	state, err := f.s.snapshot(f.author)
+	must(t, err)
+	if len(state.Candidates) != 2 || len(state.Reviews) != 10 {
+		t.Fatalf("history lost: %d candidates, %d reviews", len(state.Candidates), len(state.Reviews))
+	}
+}
+func TestRefutationKeepsEvidence(t *testing.T) {
+	f := setup(t)
+	r := cmd(t, f, f.author, "claim", f.taskReady(t), 0, map[string]any{}, "")
+	f.acmd(t, f.author, "thesis", r.ID, Thesis{"idea", "source", "test", "no gain", "memory"})
+	h := f.artifact(t)
+	f.acmd(t, f.author, "experiment", r.ID, Experiment{"refuted", "The optimization makes this workload slower", h, "host", "fixture", strings.Repeat("a", 40)})
+	a := f.attempt(t, r.ID)
+	if a.Stage != "done" || a.Outcome != "refuted" || !strings.Contains(string(a.Experiment), h) {
+		t.Fatal("negative evidence lost")
+	}
+	var state string
+	must(t, f.s.db.QueryRow(`SELECT state FROM tasks WHERE id=?`, f.task).Scan(&state))
+	if state != "done" {
+		t.Fatal(state)
+	}
+}
+func TestClaimsRaceAcrossConnections(t *testing.T) {
+	f := setup(t)
+	task := f.taskReady(t)
+	var path string
+	rows, err := f.s.db.Query(`PRAGMA database_list`)
+	must(t, err)
+	for rows.Next() {
+		var n int
+		var name string
+		must(t, rows.Scan(&n, &name, &path))
+	}
+	rows.Close()
+	second, err := openStore(path)
+	must(t, err)
+	defer second.db.Close()
+	second.now = f.s.now
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i, s := range []*Store{f.s, second} {
+		wg.Add(1)
+		go func(i int, s *Store) {
+			defer wg.Done()
+			<-start
+			u := f.author
+			if i == 1 {
+				u = f.other
+			}
+			_, e := s.command(context.Background(), u, idKey(), Command{Op: "claim", ID: task, Data: []byte(`{}`)})
+			results <- e
+		}(i, s)
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	wins := 0
+	for e := range results {
+		if e == nil {
+			wins++
+		} else if p, ok := e.(*problem); !ok || p.Status != 409 {
+			t.Fatal(e)
+		}
+	}
+	if wins != 1 {
+		t.Fatalf("%d winners", wins)
+	}
+}
+func TestExpiryFencesOldWriterAndPreservesThesis(t *testing.T) {
+	f := setup(t)
+	r := cmd(t, f, f.author, "claim", f.taskReady(t), 0, map[string]any{}, "")
+	f.acmd(t, f.author, "thesis", r.ID, Thesis{"keep this", "source", "test", "fail", "risks"})
+	old := f.attempt(t, r.ID)
+	f.now = f.now.Add(21 * time.Minute)
+	next := cmd(t, f, f.other, "claim", f.task, 0, map[string]any{}, "")
+	if next.ID == r.ID {
+		t.Fatal("old attempt reused")
+	}
+	a := f.attempt(t, r.ID)
+	if a.Stage != "interrupted" || !strings.Contains(string(a.Thesis), "keep this") {
+		t.Fatal("history lost")
+	}
+	reject(t, f, f.author, Command{"heartbeat", old.ID, a.Revision, old.LeaseToken, []byte(`{}`)}, 410)
+}
+func TestIdempotencyReplaysLostResponseAndRejectsReuse(t *testing.T) {
+	f := setup(t)
+	task := f.taskReady(t)
+	c := Command{Op: "claim", ID: task, Data: []byte(`{}`)}
+	key := idKey()
+	first, err := f.s.command(context.Background(), f.author, key, c)
+	must(t, err)
+	same, err := f.s.command(context.Background(), f.author, key, c)
+	must(t, err)
+	if first != same {
+		t.Fatal("retry did not replay exact result")
+	}
+	c.Op = "release"
+	_, err = f.s.command(context.Background(), f.author, key, c)
+	if p, ok := err.(*problem); !ok || p.Status != 409 {
+		t.Fatal(err)
+	}
+	var n int
+	must(t, f.s.db.QueryRow(`SELECT count(*) FROM attempts`).Scan(&n))
+	if n != 1 {
+		t.Fatal("duplicate attempt")
+	}
+}
+func TestPolicyPinningAndPermissions(t *testing.T) {
+	f := setup(t)
+	task := f.taskReady(t)
+	p := defaultPolicy()
+	p.RequiredChecks = append(p.RequiredChecks, "new-check")
+	p.LeaseMinutes = 5
+	reject(t, f, f.author, Command{Op: "policy", Revision: 1, Data: []byte(jsonText(p))}, 403)
+	cmd(t, f, f.admin, "policy", "", 1, p, "")
+	cmd(t, f, f.author, "claim", task, 0, map[string]any{}, "")
+	state, err := f.s.snapshot(f.author)
+	must(t, err)
+	if state.Tasks[0].PolicyID != 1 || state.Attempts[0].LeaseUntil != f.now.Add(20*time.Minute).Unix() {
+		t.Fatal("policy changed assigned task")
+	}
+	p.RequiredChecks = nil
+	if p.validate() == nil {
+		t.Fatal("empty checks accepted")
+	}
+}
+func TestAuthorCannotApproveOrCertify(t *testing.T) {
+	f := setup(t)
+	aID := f.candidate(t)
+	a := f.attempt(t, aID)
+	d := ReviewInput{Target: f.target(t, aID), Kind: "verification", Check: "correctness", Verdict: "pass", Summary: "Trust me", Evidence: f.artifact(t)}
+	reject(t, f, f.author, Command{"review", a.ID, a.Revision, "", []byte(jsonText(d))}, 403)
+	f.pass(t, aID)
+	a = f.attempt(t, aID)
+	d.Kind = "human"
+	d.Verdict = "accept"
+	reject(t, f, f.author, Command{"review", a.ID, a.Revision, "", []byte(jsonText(d))}, 403)
+}
+func TestFailedCheckAndBlockingFindingCannotAdvance(t *testing.T) {
+	f := setup(t)
+	aID := f.candidate(t)
+	d := ReviewInput{Target: f.target(t, aID), Kind: "verification", Check: "correctness", Verdict: "fail", Summary: "Semantic mismatch", Evidence: f.artifact(t)}
+	f.acmd(t, f.verifier, "review", aID, d)
+	a := f.attempt(t, aID)
+	reject(t, f, f.author, Command{"advance", a.ID, a.Revision, "", []byte(`{}`)}, 422)
+	d.Kind = "machine"
+	d.Verdict = "pass"
+	d.Findings = []Finding{{"ownership", "blocking", "leak", "trace"}}
+	reject(t, f, f.machine, Command{"review", a.ID, a.Revision, "", []byte(jsonText(d))}, 422)
+}
+func TestHTTPAuthCSRFAndRevocation(t *testing.T) {
+	f := setup(t)
+	_, token, err := f.s.addUser("API user", "contributor")
+	must(t, err)
+	h := (&Server{store: f.s}).handler()
+	request := func(method, path, body, auth, origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Host = "localhost:8080"
+		if auth != "" {
+			r.Header.Set("Authorization", "Bearer "+auth)
+		}
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		r.Header.Set("Idempotency-Key", idKey())
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("GET", "/api/v1/state", "", "", ""); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	if w := request("POST", "/api/v1/commands", `{"op":"propose","data":{"title":"test","body":"test"}}`, "", "https://evil.test"); w.Code != 403 {
+		t.Fatal(w.Code)
+	}
+	if w := request("GET", "/api/v1/state", "", token, ""); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	_, err = f.s.db.Exec(`UPDATE credentials SET revoked=1 WHERE hash=?`, digest([]byte(token)))
+	must(t, err)
+	if w := request("GET", "/api/v1/state", "", token, ""); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	must(t, f.s.devUsers())
+	dev := (&Server{store: f.s, dev: true}).handler()
+	r := httptest.NewRequest("GET", "http://attacker.test/", nil)
+	w := httptest.NewRecorder()
+	dev.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Fatal("dev DNS rebinding allowed")
+	}
+}
+func TestStorePersistsAcrossRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "persist.db")
+	s, err := openStore(path)
+	must(t, err)
+	must(t, s.init())
+	u, token, err := s.addUser("persistent", "contributor")
+	must(t, err)
+	h, err := s.upload(u, []byte("persist this"), "text/plain")
+	must(t, err)
+	must(t, s.db.Close())
+	s, err = openStore(path)
+	must(t, err)
+	defer s.db.Close()
+	got, err := s.authenticate(token)
+	must(t, err)
+	if got.ID != u.ID {
+		t.Fatal("identity lost")
+	}
+	var b []byte
+	must(t, s.db.QueryRow(`SELECT body FROM artifacts WHERE hash=?`, h).Scan(&b))
+	if string(b) != "persist this" {
+		t.Fatal("evidence lost")
+	}
+	info, err := os.Stat(path)
+	must(t, err)
+	if info.Mode().Perm()&0077 != 0 {
+		t.Fatal("database not private")
+	}
+}

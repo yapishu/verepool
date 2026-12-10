@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>verepool</title>
+    <link rel="stylesheet" href="/static/style.css" />
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body data-dev="{{.Dev}}">
+    <div id="login" class="login hidden">
+      <a class="wordmark" href="#board">verepool</a>
+      <h1>Sign in</h1>
+      <form id="login-form">
+        <label
+          >Access credential<input
+            name="token"
+            type="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <button class="primary">Sign in</button>
+      </form>
+      {{if .Dev}}
+      <section class="dev-entry">
+        <h2>Local development</h2>
+        <p>Choose a test identity.</p>
+        <div class="dev-buttons">
+          <button data-login="admin">Curator</button>
+          <button data-login="contributor">Contributor</button>
+          <button data-login="reviewer">Human reviewer</button>
+          <button data-login="verifier">Verifier</button>
+          <button data-login="machine">Machine reviewer</button>
+        </div>
+      </section>
+      {{end}}
+      <p id="login-error" class="error" role="alert"></p>
+    </div>
+    <div id="app" class="hidden">
+      <div class="app-bar">
+        <a class="wordmark" href="#board">verepool</a>
+        <nav aria-label="Main navigation">
+          <a href="#board" data-nav="board">Tasks</a>
+          <a href="#proposals" data-nav="proposals">Proposals</a>
+          <a href="#reviews" data-nav="reviews">Reviews</a>
+          <a href="#people" data-nav="people">Contributors</a>
+          <a href="#activity" data-nav="activity">Activity</a>
+          <a href="#policy" data-nav="policy">Policy</a>
+        </nav>
+        <div class="account">
+          {{if .Dev}}<span class="dev-label">Local</span>{{end}}
+          <span id="identity"></span>
+          <button id="logout" class="quiet">Sign out</button>
+        </div>
+      </div>
+      <main>
+        <header id="page-header"></header>
+        <div id="content"></div>
+      </main>
+    </div>
+    <div id="toast" class="toast hidden" role="status"></div>
+    <dialog id="dialog">
+      <form id="action-form">
+        <div class="dialog-top">
+          <h2 id="dialog-title"></h2>
+          <button
+            type="button"
+            id="close-dialog"
+            class="icon"
+            aria-label="Close dialog"
+          >
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 16 16"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="m4 4 8 8m0-8-8 8"
+                stroke="currentColor"
+                stroke-width="1.5"
+              />
+            </svg>
+          </button>
+        </div>
+        <p id="dialog-help" class="muted"></p>
+        <div id="fields"></div>
+        <p id="form-error" class="error" role="alert"></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancel-dialog">Cancel</button>
+          <button type="submit" class="primary" id="submit-dialog">Save</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

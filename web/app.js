@@ -1,0 +1,738 @@
+"use strict";
+const $ = (s) => document.querySelector(s),
+  esc = (s) =>
+    String(s ?? "").replace(
+      /[&<>"']/g,
+      (c) =>
+        ({
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        })[c],
+    );
+let state, submitAction, retryKey, pendingBody, toastTimer;
+let taskView = "list",
+  taskFilter = "all";
+const currentPolicy = () => state.policies.at(-1),
+  who = (id) => state.users.find((u) => u.id === id)?.name || "System";
+const badge = (s, t = "") => `<span class="badge ${t}">${esc(s)}</span>`;
+const btn = (label, action, id = "", cls = "") =>
+  `<button class="${cls}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
+const pretty = (v) => `<pre>${esc(JSON.stringify(v, null, 2))}</pre>`;
+const artifact = (h) =>
+  h
+    ? `<a href="/api/v1/artifacts/${esc(h)}">Download evidence <code>${esc(h.slice(0, 12))}</code></a>`
+    : "";
+const activeAttempt = (t) =>
+  state.attempts.find(
+    (a) => a.task_id === t.id && !["done", "interrupted"].includes(a.stage),
+  ) ||
+  (t.state === "done"
+    ? state.attempts.find((a) => a.task_id === t.id)
+    : undefined);
+const policyFor = (t) => state.policies.find((p) => p.id === t.policy_id);
+function toast(s) {
+  $("#toast").textContent = s;
+  $("#toast").classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("#toast").classList.add("hidden"), 5000);
+}
+async function api(path, options = {}) {
+  const r = await fetch(path, options);
+  const body = await r.json();
+  if (!r.ok) {
+    const e = new Error(body.error || r.statusText);
+    e.status = r.status;
+    throw e;
+  }
+  return body;
+}
+async function load() {
+  try {
+    state = await api("/api/v1/state");
+    $("#login").classList.add("hidden");
+    $("#app").classList.remove("hidden");
+    $("#identity").innerHTML =
+      `${esc(state.me.name)}${state.me.name !== state.me.role ? `<small>${esc(state.me.role)}</small>` : ""}`;
+    render();
+  } catch (e) {
+    if (e.status === 401) {
+      $("#login").classList.remove("hidden");
+      $("#app").classList.add("hidden");
+    } else toast(e.message);
+  }
+}
+async function command(op, id = "", revision = 0, data = {}, lease = "") {
+  const payload = JSON.stringify({ op, id, revision, data, lease });
+  if (payload !== pendingBody) {
+    retryKey = crypto.randomUUID();
+    pendingBody = payload;
+  }
+  const result = await api("/api/v1/commands", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Idempotency-Key": retryKey,
+    },
+    body: payload,
+  });
+  pendingBody = null;
+  toast(result.message);
+  await load();
+  return result;
+}
+function header(title, description = "", actions = "") {
+  $("#page-header").innerHTML =
+    `<div><h1>${esc(title)}</h1>${description ? `<p>${esc(description)}</p>` : ""}</div><div class="actions">${actions}</div>`;
+}
+function empty(title, body = "", actions = "") {
+  return `<div class="empty"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ""}${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
+}
+function taskCard(t) {
+  const a = activeAttempt(t);
+  return `<button class="card" data-action="task-detail" data-id="${t.id}"><h3>${esc(t.title)}</h3><div class="meta"><span>${a ? esc(who(a.owner)) : "Unassigned"}</span><span>${esc(a?.stage || t.state)}</span></div></button>`;
+}
+function render() {
+  if (!state) return;
+  const [view, id] = location.hash.slice(1).split("/");
+  const page = view || "board";
+  const navPage =
+    page === "task" ? "board" : page === "proposal" ? "proposals" : page;
+  document.querySelectorAll("[data-nav]").forEach((a) => {
+    a.classList.toggle("active", a.dataset.nav === navPage);
+    if (a.dataset.nav === navPage) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  if (page === "task") {
+    taskDetail(id);
+    return;
+  }
+  if (page === "proposal") {
+    proposalDetail(id);
+    return;
+  }
+  if (page === "board") {
+    header(
+      "Tasks",
+      "",
+      ["admin", "contributor"].includes(state.me.role)
+        ? btn("New proposal", "propose", "", "primary")
+        : "",
+    );
+    const groups = [
+      ["All", "all"],
+      ["Ready", "ready"],
+      ["Active", "working"],
+      ["Review", "review"],
+      ["Accepted", "accepted", "upstream"],
+      ["Done", "done"],
+    ];
+    const group = groups.find((g) => g[1] === taskFilter) || groups[0];
+    const tasks = state.tasks.filter(
+      (t) => taskFilter === "all" || group.slice(1).includes(t.state),
+    );
+    const toolbar = `<div class="toolbar"><div class="filters" aria-label="Filter tasks">${groups.map(([name, ...states]) => `<button data-action="filter-tasks" data-id="${states[0]}" class="${taskFilter === states[0] ? "selected" : ""}" aria-pressed="${taskFilter === states[0]}">${name}<span class="count">${state.tasks.filter((t) => states[0] === "all" || states.includes(t.state)).length}</span></button>`).join("")}</div><div class="view-switch" aria-label="Task view">${["list", "board"].map((v) => `<button data-action="task-view" data-id="${v}" class="${taskView === v ? "selected" : ""}" aria-pressed="${taskView === v}">${v === "list" ? "List" : "Board"}</button>`).join("")}</div></div>`;
+    let body;
+    if (!tasks.length) {
+      body = empty(
+        state.tasks.length ? "No tasks in this state" : "No tasks yet",
+        state.tasks.length
+          ? "Choose another filter to see more tasks."
+          : "Submit a proposal. Once approved, a curator can turn it into an assignment.",
+      );
+    } else if (taskView === "board") {
+      body = `<div class="board">${groups
+        .slice(1)
+        .map(([name, ...states]) => {
+          const items = tasks.filter((t) => states.includes(t.state));
+          return `<section class="column"><h2>${name}<span class="count">${items.length}</span></h2>${items.map(taskCard).join("") || '<p class="empty-col">No tasks</p>'}</section>`;
+        })
+        .join("")}</div>`;
+    } else {
+      body = `<div class="table-wrap"><table class="task-table"><thead><tr><th>Task</th><th>State</th><th>Contributor</th><th class="optional">Policy</th><th class="optional">Priority</th></tr></thead><tbody>${tasks
+        .map((t) => {
+          const a = activeAttempt(t);
+          return `<tr><td><a href="#task/${t.id}">${esc(t.title)}</a></td><td>${badge(a?.stage || t.state, ["accepted", "upstream"].includes(t.state) ? "green" : "")}</td><td>${a ? esc(who(a.owner)) : '<span class="muted">Unassigned</span>'}</td><td class="optional">v${t.policy_id}</td><td class="optional">${t.priority}</td></tr>`;
+        })
+        .join("")}</tbody></table></div>`;
+    }
+    $("#content").innerHTML = toolbar + body;
+    return;
+  }
+  if (page === "proposals") {
+    header(
+      "Proposals",
+      "",
+      ["admin", "contributor"].includes(state.me.role)
+        ? btn("New proposal", "propose", "", "primary")
+        : "",
+    );
+    $("#content").innerHTML = state.proposals.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Proposal</th><th>State</th><th>Author</th><th>Revision</th></tr></thead><tbody>${state.proposals.map((p) => `<tr><td><a href="#proposal/${p.id}">${esc(p.title)}</a></td><td>${badge(p.state, p.state === "ready" ? "green" : "")}</td><td>${esc(who(p.owner))}</td><td>${p.revision}</td></tr>`).join("")}</tbody></table></div>`
+      : empty(
+          "No proposals yet",
+          "Describe a bottleneck, a possible approach, and how you would test it.",
+        );
+    return;
+  }
+  if (page === "reviews") {
+    header("Reviews");
+    const tasks = state.tasks.filter((t) => t.state === "review");
+    $("#content").innerHTML = tasks.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Task</th><th>Stage</th><th>Contributor</th><th>Checks</th></tr></thead><tbody>${tasks
+          .map((t) => {
+            const a = activeAttempt(t);
+            return `<tr><td><a href="#task/${t.id}">${esc(t.title)}</a></td><td>${badge(a.stage)}</td><td>${esc(who(a.owner))}</td><td>${esc(reviewSummary(a))}</td></tr>`;
+          })
+          .join("")}</tbody></table></div>`
+      : empty(
+          "No candidates awaiting review",
+          "Submitted patches appear here for verification and review.",
+        );
+    return;
+  }
+  if (page === "policy") {
+    const p = currentPolicy();
+    header(
+      "Campaign policy",
+      `Version ${p.id}. Changes apply to new tasks.`,
+      state.me.role === "admin"
+        ? btn("Edit policy", "policy", "", "primary")
+        : "",
+    );
+    $("#content").innerHTML =
+      `<div class="detail-grid"><section class="panel"><h2>${esc(p.policy.name)}</h2><p>${esc(p.policy.scope)}</p><h3>Workloads</h3><ul>${p.policy.workloads.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><h3>Required checks</h3>${p.policy.required_checks.map((x) => `<p><strong>${esc(x)}</strong>${p.policy.check_criteria?.[x] ? `<br><span class="muted">${esc(p.policy.check_criteria[x])}</span>` : ""}</p>`).join("")}<h3>Assignment limits</h3><dl class="kv"><dt>Expiry</dt><dd>${p.policy.lease_minutes} minutes</dd><dt>Ceiling</dt><dd>${p.policy.max_lease_minutes} minutes</dd><dt>Active work</dt><dd>${p.policy.max_active_per_contributor} lease(s) per contributor</dd><dt>Citation</dt><dd>${p.policy.require_citation ? "Required" : "Optional"}</dd></dl><details><summary>Policy JSON</summary><div class="policy-json">${pretty(p.policy)}</div></details></section><section class="panel"><h2>Conventions</h2>${p.policy.conventions.map((c) => `<div class="convention"><h3>${esc(c.id)} · ${badge(c.authority)}</h3><p>${esc(c.rule)}</p><a href="${esc(c.source)}" target="_blank" rel="noreferrer">Source</a></div>`).join("")}</section></div>`;
+    return;
+  }
+  if (page === "people") {
+    header("Contributors");
+    $("#content").innerHTML =
+      `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${esc(u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
+    return;
+  }
+  if (page === "activity") {
+    header("Activity", "Latest 100 events.");
+    $("#content").innerHTML = state.events.length
+      ? `<div class="panel">${state.events.map((e) => `<div class="row"><div><strong>${esc(e.action)}</strong> · ${esc(who(e.actor))}<p class="muted">${esc(new Date(e.created).toLocaleString())} · <code>${esc(e.entity.slice(0, 14))}</code></p><details><summary>Details</summary>${pretty(e.body)}</details></div></div>`).join("")}</div>`
+      : empty("No activity yet");
+    return;
+  }
+  location.hash = "board";
+}
+function reviewSummary(a) {
+  const reviews = state.reviews.filter(
+      (r) => r.candidate_id === a.candidate_id,
+    ),
+    latest = new Map();
+  reviews.forEach((r) => latest.set(r.kind + ":" + r.check, r));
+  return (
+    [...latest.values()]
+      .map((r) => `${r.check || r.kind}: ${r.verdict}`)
+      .join(" · ") || "Independent review needed"
+  );
+}
+function proposalDetail(id) {
+  const p = state.proposals.find((p) => p.id === id);
+  if (!p) {
+    location.hash = "proposals";
+    return;
+  }
+  header(p.title, `Proposal by ${who(p.owner)} · revision ${p.revision}`);
+  const own = p.owner === state.me.id,
+    curator = ["admin", "reviewer"].includes(state.me.role);
+  $("#content").innerHTML =
+    `<a class="back" href="#proposals">Back to proposals</a><div class="panel section-gap">${badge(p.state, p.state === "ready" ? "green" : "")}<p class="prose">${esc(p.body)}</p><div class="actions">${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div><div class="panel"><h2>Linked tasks</h2>${
+      state.tasks
+        .filter((t) => t.proposal_id === id)
+        .map(taskCard)
+        .join("") || '<p class="muted">No tasks created yet.</p>'
+    }</div>`;
+}
+function taskDetail(id) {
+  const t = state.tasks.find((t) => t.id === id);
+  if (!t) {
+    location.hash = "board";
+    return;
+  }
+  const a = activeAttempt(t),
+    p = policyFor(t),
+    own = a?.owner === state.me.id,
+    candidate = state.candidates.find((c) => c.id === a?.candidate_id);
+  header(t.title, "");
+  let actions = "";
+  if (t.state === "ready" && ["admin", "contributor"].includes(state.me.role))
+    actions += btn("Claim task", "claim", t.id, "primary");
+  if (own && ["assigned", "experiment", "patch"].includes(a.stage)) {
+    actions += btn(
+      a.thesis.hypothesis ? "Revise thesis" : "Write thesis",
+      "thesis",
+      a.id,
+    );
+    if (a.thesis.hypothesis)
+      actions += btn("Record experiment", "experiment", a.id);
+    if (a.stage === "patch")
+      actions += btn("Submit patch", "candidate", a.id, "primary");
+    actions +=
+      btn("Renew lease", "heartbeat", a.id) + btn("Release", "release", a.id);
+  }
+  if (own && ["machine", "human", "changes", "evidence"].includes(a.stage))
+    actions += btn("Resume work", "resume", a.id);
+  if (candidate && a?.stage === "machine") {
+    if (state.me.role === "verifier")
+      actions += btn("Record verification", "verification", a.id, "primary");
+    if (state.me.role === "machine")
+      actions += btn("Submit machine review", "machine", a.id, "primary");
+    if (own || ["admin", "reviewer"].includes(state.me.role))
+      actions += btn("Send to human review", "advance", a.id);
+  }
+  if (
+    a?.stage === "human" &&
+    !own &&
+    ["admin", "reviewer"].includes(state.me.role)
+  )
+    actions += btn("Review and decide", "human", a.id, "primary");
+  if (["accepted", "upstream"].includes(a?.stage) && state.me.role === "admin")
+    actions += btn("Record upstream outcome", "upstream", a.id);
+  if (t.state === "done" && state.me.role === "admin")
+    actions += btn("Reopen investigation", "reopen", t.id);
+  const history = state.attempts.filter(
+    (x) => x.task_id === t.id && x.id !== a?.id,
+  );
+  $("#content").innerHTML =
+    `<a class="back" href="#board">Back to tasks</a><div class="detail-grid section-gap"><div><section class="panel"><div class="list-title"><h2>Assignment</h2>${badge(a?.stage || t.state, "green")}</div><p class="prose">${esc(t.body)}</p><div class="actions">${actions}</div>${own && a.lease_token ? `<p class="muted">Lease expires ${new Date(a.lease_until * 1000).toLocaleTimeString()}. Renew it while working.</p>` : ""}</section>${
+      a
+        ? `<section class="panel"><h2>Thesis</h2>${
+            a.thesis.hypothesis
+              ? Object.entries(a.thesis)
+                  .map(
+                    ([k, v]) =>
+                      `<h3>${esc(k)}</h3><p class="prose">${esc(v)}</p>`,
+                  )
+                  .join("")
+              : '<p class="muted">No thesis submitted.</p>'
+          }</section><section class="panel"><h2>Experiment</h2>${a.experiment.summary ? `${badge(a.experiment.outcome)}<p class="prose">${esc(a.experiment.summary)}</p><p class="muted">${esc(a.experiment.environment)} · ${esc(a.experiment.workloads)}</p>${artifact(a.experiment.evidence)}` : '<p class="muted">No experiment recorded.</p>'}</section>`
+        : ""
+    }${
+      candidate
+        ? `<section class="panel"><h2>Sealed candidate</h2><dl class="kv"><dt>Commit</dt><dd><code>${esc(candidate.commit)}</code></dd><dt>Review target</dt><dd><code>${esc(candidate.target)}</code></dd></dl>${artifact(candidate.diff_hash)}<details><summary>Inspect exact review manifest</summary>${pretty(candidate.manifest)}</details></section><section class="panel"><h2>Independent reviews</h2>${
+            state.reviews
+              .filter((r) => r.candidate_id === candidate.id)
+              .map(
+                (r) =>
+                  `<div class="convention">${badge(r.check || r.kind)} ${badge(r.verdict, r.verdict === "pass" || r.verdict === "accept" ? "green" : "amber")}<p class="prose">${esc(r.body.summary)}</p><p class="muted">${esc(who(r.actor))} · ${esc(new Date(r.created).toLocaleString())}</p>${artifact(r.body.evidence)}${r.body.findings?.length ? pretty(r.body.findings) : ""}</div>`,
+              )
+              .join("") || '<p class="muted">No reviews submitted.</p>'
+          }</section>`
+        : ""
+    }${history.length ? `<section class="panel"><h2>Earlier attempts</h2>${history.map((x) => `<details><summary>${esc(who(x.owner))} · ${esc(x.outcome || x.stage)}</summary>${pretty(x)}</details>`).join("")}</section>` : ""}</div><div><section class="panel"><h2>Task packet</h2><dl class="kv"><dt>Contributor</dt><dd>${a ? esc(who(a.owner)) : "Unassigned"}</dd><dt>Policy</dt><dd>v${t.policy_id}</dd><dt>Baseline</dt><dd><code>${esc(t.baseline)}</code></dd><dt>Priority</dt><dd>${t.priority}</dd></dl>${a ? `<a href="/api/v1/attempts/${a.id}/packet" target="_blank">Open agent task packet</a>` : ""}<h3>Required checks</h3><div class="steps">${p.policy.required_checks.map((c) => badge(c)).join("")}</div>${Object.entries(
+      p.policy.check_criteria || {},
+    )
+      .map(
+        ([name, criteria]) =>
+          `<p class="muted"><strong>${esc(name)}</strong><br>${esc(criteria)}</p>`,
+      )
+      .join(
+        "",
+      )}<h3>Applicable conventions</h3>${p.policy.conventions.map((c) => `<p class="muted"><strong>${esc(c.id)}</strong><br>${esc(c.rule)}</p>`).join("")}</section><section class="panel"><h2>Evidence</h2><p class="muted">Upload logs, raw samples, manifests, or a patch. Files are addressed by their SHA-256 hash.</p>${btn("Upload evidence", "upload")}<p class="muted">Up to 4 MiB per artifact in this local build.</p></section></div></div>`;
+}
+function field(
+  name,
+  label,
+  type = "text",
+  value = "",
+  help = "",
+  options = [],
+  required = true,
+) {
+  return { name, label, type, value, help, options, required };
+}
+function modal(title, help, fields, action, submit = "Save") {
+  submitAction = action;
+  pendingBody = null;
+  $("#dialog-title").textContent = title;
+  $("#dialog-help").textContent = help;
+  $("#form-error").textContent = "";
+  $("#submit-dialog").textContent = submit;
+  $("#fields").innerHTML = fields
+    .map(
+      (f) =>
+        `<label>${esc(f.label)}${f.type === "select" ? `<select name="${f.name}">${f.options.map((o) => `<option value="${esc(o)}" ${o === f.value ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>` : f.type === "textarea" || f.type === "json" ? `<textarea name="${f.name}" class="${f.type === "json" ? "code-input" : ""}" ${f.required ? "required" : ""}>${esc(f.value)}</textarea>` : `<input name="${f.name}" type="${f.type}" value="${f.type === "file" ? "" : esc(f.value)}" ${f.required ? "required" : ""}>`}${f.help ? `<small>${esc(f.help)}</small>` : ""}</label>`,
+    )
+    .join("");
+  $("#dialog").showModal();
+}
+async function action(name, id) {
+  const a = state.attempts.find((a) => a.id === id),
+    t = state.tasks.find((t) => t.id === (a?.task_id || id)),
+    p = state.proposals.find((p) => p.id === id);
+  const attemptCmd = (op, data = {}) =>
+    command(op, a.id, a.revision, data, a.lease_token || "");
+  switch (name) {
+    case "filter-tasks":
+      taskFilter = id;
+      render();
+      return;
+    case "task-view":
+      taskView = id;
+      render();
+      return;
+    case "task-detail":
+      location.hash = "task/" + id;
+      return;
+    case "proposal-detail":
+      location.hash = "proposal/" + id;
+      return;
+    case "propose":
+    case "proposal-revise":
+      modal(
+        name === "propose" ? "New proposal" : "Revise proposal",
+        "Explain the bottleneck, relevant prior work, expected benefit, and what could make the approach fail.",
+        [
+          field("title", "Title", "text", p?.title || ""),
+          field("body", "Proposal", "textarea", p?.body || ""),
+        ],
+        async (d) => {
+          const r = await command(
+            name === "propose" ? "propose" : "proposal_revise",
+            p?.id || "",
+            p?.revision || 0,
+            d,
+          );
+          location.hash = "proposal/" + r.id;
+        },
+        "Submit for review",
+      );
+      return;
+    case "proposal-review":
+      modal(
+        "Review proposal",
+        "Ready means worth investigating. It does not promise a patch or upstream acceptance.",
+        [
+          field("decision", "Decision", "select", "ready", "", [
+            "ready",
+            "revise",
+            "deferred",
+            "rejected",
+          ]),
+          field("reason", "Reason", "textarea"),
+        ],
+        (d) => command("proposal_decide", p.id, p.revision, d),
+        "Record decision",
+      );
+      return;
+    case "task-create":
+      modal(
+        "Create task",
+        "The current campaign policy is pinned to this task. Use an exact upstream commit, not a branch name.",
+        [
+          field("title", "Task title", "text", p.title),
+          field(
+            "body",
+            "Scope, deliverable, and test requirements",
+            "textarea",
+            p.body,
+          ),
+          field("baseline", "Baseline commit SHA"),
+          field("priority", "Priority", "number", 0),
+        ],
+        (d) =>
+          command("task", "", 0, {
+            ...d,
+            proposal: p.id,
+            priority: Number(d.priority),
+          }),
+        "Create task",
+      );
+      return;
+    case "claim": {
+      const r = await command("claim", id);
+      location.hash = "task/" + id;
+      return r;
+    }
+    case "heartbeat":
+    case "advance":
+    case "resume":
+      return attemptCmd(name);
+    case "release":
+      modal(
+        "Release this task",
+        "This attempt and its evidence stay in the history. Another contributor can take the task.",
+        [],
+        () => attemptCmd("release"),
+        "Release task",
+      );
+      return;
+    case "reopen":
+      return command("reopen", t.id, t.revision);
+    case "thesis":
+      modal(
+        "Submit thesis",
+        "State what would disprove your idea. Revising the thesis requires a fresh experiment and candidate.",
+        [
+          field(
+            "hypothesis",
+            "Hypothesis",
+            "textarea",
+            a.thesis.hypothesis || "",
+          ),
+          field(
+            "citation",
+            "Literature or prior-work citation",
+            "text",
+            a.thesis.citation || "",
+            "",
+            [],
+            policyFor(t).policy.require_citation,
+          ),
+          field(
+            "method",
+            "Experiment method",
+            "textarea",
+            a.thesis.method || "",
+          ),
+          field(
+            "falsification",
+            "Falsification condition",
+            "textarea",
+            a.thesis.falsification || "",
+          ),
+          field(
+            "risks",
+            "Correctness and resource risks",
+            "textarea",
+            a.thesis.risks || "",
+          ),
+        ],
+        (d) => attemptCmd("thesis", d),
+        "Publish thesis",
+      );
+      return;
+    case "experiment":
+      modal(
+        "Record experiment",
+        "Upload raw evidence first. A refuted or inconclusive experiment completes the investigation without a patch.",
+        [
+          field("outcome", "Outcome", "select", "supported", "", [
+            "supported",
+            "refuted",
+            "inconclusive",
+          ]),
+          field("summary", "Results and interpretation", "textarea"),
+          field("evidence", "Evidence artifact SHA-256"),
+          field("environment", "Hardware, toolchain, and measurement setup"),
+          field("workloads", "Workloads and fixture revisions"),
+          field("baseline", "Exact baseline SHA", "text", t.baseline),
+        ],
+        (d) => attemptCmd("experiment", d),
+        "Record experiment",
+      );
+      return;
+    case "candidate":
+      modal(
+        "Submit patch",
+        "Upload the diff first. The review target binds the exact commit, diff, thesis, evidence and pinned policy. Local claims still need independent verification.",
+        [
+          field("commit", "Candidate commit SHA"),
+          field("diff", "Diff artifact SHA-256"),
+          field("summary", "What changed and why", "textarea"),
+        ],
+        (d) => attemptCmd("candidate", d),
+        "Submit candidate",
+      );
+      return;
+    case "verification":
+    case "machine":
+    case "human": {
+      const c = state.candidates.find((c) => c.id === a.candidate_id),
+        policy = policyFor(t).policy,
+        kind = name === "verification" ? "verification" : name;
+      let fields = [];
+      if (kind === "verification")
+        fields.push(
+          field(
+            "check",
+            "Required check",
+            "select",
+            policy.required_checks[0],
+            "",
+            policy.required_checks,
+          ),
+        );
+      fields.push(
+        field(
+          "verdict",
+          "Verdict",
+          "select",
+          kind === "human" ? "accept" : "pass",
+          "",
+          kind === "verification"
+            ? ["pass", "fail", "incomplete", "inconclusive", "infra"]
+            : kind === "machine"
+              ? ["pass", "changes", "judgment"]
+              : ["accept", "changes", "evidence", "reject"],
+        ),
+        field("summary", "Reasoning and limits", "textarea"),
+      );
+      if (kind !== "human")
+        fields.push(
+          field("evidence", "Review / verification artifact SHA-256"),
+        );
+      if (kind === "machine")
+        fields.push(
+          field(
+            "findings",
+            "Source-backed findings (JSON array)",
+            "json",
+            "[]",
+            "Each finding has rule, severity (blocking/advisory), reason, and evidence. Use a rule ID from the pinned policy.",
+          ),
+        );
+      modal(
+        kind === "human"
+          ? "Human review"
+          : kind === "machine"
+            ? "Machine review"
+            : "Independent verification",
+        "This report applies only to review target " +
+          c.target.slice(0, 16) +
+          ". Include evidence actually produced by the independent check.",
+        fields,
+        (d) => {
+          if (d.findings) d.findings = JSON.parse(d.findings);
+          return attemptCmd("review", { ...d, kind, target: c.target });
+        },
+        "Submit review",
+      );
+      return;
+    }
+    case "upstream":
+      modal(
+        "Record upstream outcome",
+        "Track an existing submission. This does not open or modify a pull request.",
+        [
+          field("url", "Upstream pull request URL", "url"),
+          field("status", "Status", "select", "open", "", [
+            "open",
+            "merged",
+            "rejected",
+          ]),
+          field("note", "Lineage and outcome notes", "textarea"),
+        ],
+        (d) => attemptCmd("upstream", d),
+        "Record outcome",
+      );
+      return;
+    case "upload":
+      modal(
+        "Upload evidence",
+        "Small artifacts stay in the SQLite database. Preserve raw runs and environment details; reviewers need more than an aggregate speedup.",
+        [field("file", "Artifact", "file")],
+        async (_, form) => {
+          const file = form.get("file");
+          if (file.size > 4 * 1024 * 1024)
+            throw new Error("Artifact exceeds 4 MiB");
+          const r = await api("/api/v1/artifacts", {
+            method: "POST",
+            headers: {
+              "Content-Type": file.type || "application/octet-stream",
+            },
+            body: file,
+          });
+          await load();
+          setTimeout(
+            () =>
+              modal(
+                "Evidence stored",
+                "Copy this hash into your experiment, candidate or review.",
+                [field("hash", "SHA-256 artifact hash", "text", r.hash)],
+                async () => {},
+                "Done",
+              ),
+            0,
+          );
+        },
+        "Upload",
+      );
+      return;
+    case "policy":
+      modal(
+        "Edit campaign policy",
+        "Edit scope, workloads, check names, conventions and lease limits. Publishing creates a new version; existing tasks keep their assigned policy.",
+        [
+          field(
+            "policy",
+            "Policy JSON",
+            "json",
+            JSON.stringify(currentPolicy().policy, null, 2),
+          ),
+        ],
+        (d) => command("policy", "", currentPolicy().id, JSON.parse(d.policy)),
+        "Publish revision",
+      );
+      return;
+  }
+}
+$("#action-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const button = $("#submit-dialog");
+  button.disabled = true;
+  $("#form-error").textContent = "";
+  try {
+    const form = new FormData(e.target);
+    await submitAction(Object.fromEntries(form), form);
+    $("#dialog").close();
+  } catch (err) {
+    $("#form-error").textContent = err.message;
+    if (err.status === 409 || err.status === 410) await load();
+  } finally {
+    button.disabled = false;
+  }
+});
+$("#close-dialog").onclick = $("#cancel-dialog").onclick = () =>
+  $("#dialog").close();
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-action]");
+  if (!b) return;
+  b.disabled = true;
+  try {
+    await action(b.dataset.action, b.dataset.id);
+  } catch (err) {
+    toast(err.message);
+    if (err.status === 409 || err.status === 410) await load();
+  } finally {
+    b.disabled = false;
+  }
+});
+async function login(data) {
+  try {
+    await api("/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    $("#login-error").textContent = "";
+    $("#login-form").reset();
+    await load();
+  } catch (e) {
+    $("#login-error").textContent = e.message;
+  }
+}
+$("#login-form").onsubmit = (e) => {
+  e.preventDefault();
+  login(Object.fromEntries(new FormData(e.target)));
+};
+document
+  .querySelectorAll("[data-login]")
+  .forEach((b) => (b.onclick = () => login({ role: b.dataset.login })));
+$("#logout").onclick = async () => {
+  await api("/logout", { method: "POST" });
+  state = null;
+  await load();
+};
+window.addEventListener("hashchange", render);
+window.addEventListener("focus", () => {
+  if (!$("#dialog").open) load();
+});
+load();
