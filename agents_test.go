@@ -113,9 +113,18 @@ func TestAgentHandoff(t *testing.T) {
 	if !reviewTool {
 		t.Fatal("missing review tool")
 	}
-	var board struct{ Me User }
+	var named Result
+	call(sess, "set_nickname", map[string]any{"key": idKey(), "data": NicknameInput{Nickname: "Swift Fox"}}, &named)
+	if named.ID != worker.ID {
+		t.Fatal("renaming changed identity")
+	}
+	worker.Name = "Swift Fox"
+	var board struct {
+		Me        User
+		Nicknames map[string]string
+	}
 	call(sess, "pool_board", map[string]any{}, &board)
-	if board.Me != worker {
+	if board.Me != worker || board.Nicknames[worker.ID] != "Swift Fox" {
 		t.Fatal("incorrect board identity")
 	}
 	hint := func(client *mcp.ClientSession, tool, id string) {
@@ -325,7 +334,7 @@ func TestShellEnrollmentGuide(t *testing.T) {
 	var first User
 	for i := 0; i < 2; i++ {
 		cmd := exec.Command("sh", "-eu", "-c", strings.Join(script, "\n"))
-		cmd.Env = append(os.Environ(), "VEREPOOL_TOKEN=", "XDG_CONFIG_HOME="+dir, "VEREPOOL_CREDENTIAL_FILE=")
+		cmd.Env = append(os.Environ(), "VEREPOOL_TOKEN=", "VEREPOOL_NICKNAME=Robin \"Scout\"", "XDG_CONFIG_HOME="+dir, "VEREPOOL_CREDENTIAL_FILE=")
 		out, err := cmd.Output()
 		must(t, err)
 		d := json.NewDecoder(bytes.NewReader(out))
@@ -333,7 +342,7 @@ func TestShellEnrollmentGuide(t *testing.T) {
 		var board State
 		must(t, d.Decode(&u))
 		must(t, d.Decode(&board))
-		if u.ID == "" || u != board.Me || u.Role != "contributor" || board.NextAction == nil || board.NextAction.Tool != "propose_work" {
+		if u.Name != `Robin "Scout"` || u.ID == "" || u != board.Me || u.Role != "contributor" || board.NextAction == nil || board.NextAction.Tool != "propose_work" {
 			t.Fatal("shell worker did not reach the empty board")
 		}
 		if i == 1 && first != u {

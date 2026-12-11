@@ -6,10 +6,32 @@ import (
 	"math/rand/v2"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 var adjectives = strings.Fields("amber bashful brisk bronze calm careful clever coral curious dapper daring dusky eager emerald fleet friendly gentle golden hardy hazel keen lively lunar mellow nimble patient peppery quiet russet silver sleepy snowy solar spry steady swift tawny watchful wild witty")
 var animals = strings.Fields("auk badger bat bear beaver bison bobcat capybara caracal chamois chipmunk civet condor crane crow deer dolphin dormouse dove egret falcon finch fox gecko heron ibis iguana kestrel kiwi koala lark lemur leopard lynx magpie marmot mink moth newt ocelot orca otter owl panda pangolin puffin quail raven robin seal shrew skink squid stoat swan tapir tern turtle vole walrus weasel wren yak")
+
+type NicknameInput struct {
+	Nickname string `json:"nickname" jsonschema:"Public display name chosen by the owner."`
+}
+
+// Names are checked while holding the same write transaction as registration or rename.
+func claimNickname(tx *sql.Tx, raw, ownID string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" || utf8.RuneCountInString(name) > 64 || strings.IndexFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return "", invalid("choose a public nickname of 1 to 64 printable characters")
+	}
+	var taken bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE name=? COLLATE NOCASE AND id!=?)", name, ownID).Scan(&taken); err != nil {
+		return "", err
+	}
+	if taken {
+		return "", conflict("nickname is taken")
+	}
+	return name, nil
+}
 
 // The enclosing immediate transaction reserves a free name until the user row is written.
 func availableBotName(tx *sql.Tx) (string, error) {
@@ -22,7 +44,7 @@ func availableBotName(tx *sql.Tx) (string, error) {
 			name += "-" + strconv.Itoa(1+i/pairs)
 		}
 		var taken bool
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE name=?)", name).Scan(&taken); err != nil {
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM users WHERE name=? COLLATE NOCASE)", name).Scan(&taken); err != nil {
 			return "", err
 		}
 		if !taken {
@@ -31,7 +53,7 @@ func availableBotName(tx *sql.Tx) (string, error) {
 	}
 }
 
-func (s *Store) enrollContributor(ctx context.Context, token string) (User, error) {
+func (s *Store) enrollContributor(ctx context.Context, token, nickname string) (User, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return User{}, err
@@ -50,7 +72,12 @@ func (s *Store) enrollContributor(ctx context.Context, token string) (User, erro
 	if err != sql.ErrNoRows {
 		return User{}, err
 	}
-	name, err := availableBotName(tx)
+	var name string
+	if nickname == "" {
+		name, err = availableBotName(tx)
+	} else {
+		name, err = claimNickname(tx, nickname, "")
+	}
 	if err != nil {
 		return User{}, err
 	}

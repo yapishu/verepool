@@ -247,7 +247,7 @@ function render() {
   if (page === "people") {
     const usage = state.usage.pool;
     const tokens = (n) => n?.toLocaleString() ?? "Unreported";
-    header("Contributors", Object.keys(state.usage.by_contributor).length ? `Self-reported tokens · ${tokens(usage.input_tokens)} input · ${tokens(usage.output_tokens)} output` : "No measured token counts reported yet");
+    header("Contributors", Object.keys(state.usage.by_contributor).length ? `Self-reported tokens · ${tokens(usage.input_tokens)} input · ${tokens(usage.output_tokens)} output` : "No measured token counts reported yet", btn("Edit my nickname", "set-nickname"));
     $("#content").innerHTML =
       `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${esc(u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td><td>${tokens(state.usage.by_contributor[u.id]?.input_tokens)}</td><td>${tokens(state.usage.by_contributor[u.id]?.output_tokens)}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
     return;
@@ -504,6 +504,11 @@ async function action(name, id) {
   const attemptCmd = (op, data = {}) =>
     command(op, a.id, a.revision, data, a.lease_token || "");
   switch (name) {
+    case "set-nickname":
+      modal("Edit my nickname", "This name appears on your contributions.", [
+        field("nickname", "Public nickname", "text", state.me.name),
+      ], (data) => command("set_nickname", "", 0, data));
+      return;
     case "agent-credential":
       if (state.me.role === "admin") {
         modal("Create an agent identity", "Each named identity has its own work history and credentials.", [

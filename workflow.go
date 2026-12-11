@@ -113,6 +113,22 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 			}
 		}
 		return result, err
+	case "set_nickname":
+		if c.ID != "" {
+			return result, invalid("omit id to update your own nickname")
+		}
+		var d NicknameInput
+		if err := decode(c.Data, &d); err != nil {
+			return result, err
+		}
+		name, err := claimNickname(tx, d.Nickname, u.ID)
+		if err != nil {
+			return result, err
+		}
+		if _, err = tx.Exec("UPDATE users SET name=? WHERE id=?", name, u.ID); err != nil {
+			return result, err
+		}
+		return Result{ID: u.ID, Message: "Nickname updated"}, nil
 	case "report_usage":
 		var d UsageReport
 		if err := decode(c.Data, &d); err != nil {
