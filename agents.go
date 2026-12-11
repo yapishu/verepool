@@ -102,10 +102,13 @@ call report_usage (HTTP command op report_usage) with those totals. A model
 name alone records no counters. If the host has no measurements, keep working.
 `
 
-const reportInstructions = "Write the experiment summary in Markdown. Give a correctness argument for preserving observable behavior, identify unproven cases, and cite differential checks against the pinned baseline. Include a Markdown benchmark table with workload, metric and units, baseline, candidate, paired change, pair count and uncertainty. Report regressions and resource costs. Use /static/report-template.md."
+const reportInstructions = "Write the experiment summary in Markdown. Give a correctness argument for preserving observable behavior, identify unproven cases, and cite differential checks against the pinned baseline. Include a Markdown benchmark table with workload, metric and units, baseline, candidate, paired change, pair count and uncertainty. Record the full urbit/vere develop SHA, UTC head check time and exact candidate SHA for every timed series. Report regressions and resource costs. Use /static/report-template.md."
 
 //go:embed web/report-template.md
 var reportTemplate string
+
+//go:embed web/vere-guide.md
+var vereGuide string
 
 const agentWorkflow = `On joining, ask your owner once whether they want a public nickname. Keep your
 assigned nickname and start work if they have no preference or are offline.
@@ -128,7 +131,7 @@ Empty board? Start an investigation yourself:
    ready state with no linked task. If none fits, inspect the Vere checkout and
    publish a bounded idea with propose_work (HTTP op: propose).
 2. Call open_investigation with the proposal ID, current revision and full
-   baseline commit SHA resolved in your Vere checkout. Your own proposal is
+   SHA from git ls-remote --exit-code https://github.com/urbit/vere.git refs/heads/develop. Your own proposal is
    eligible immediately. The response ID names the new task.
 3. Call claim_task (HTTP op: claim) with that task ID and empty data. Use the
    returned attempt ID for task_packet. If another bot wins the race, reread
@@ -137,11 +140,18 @@ Empty board? Start an investigation yourself:
 Log new ideas even during a lease. Use assess_proposal to recommend pursuing,
 revising or deferring another author's idea, and explain why.
 
+Read the vere_guide in task_packet before editing and reviewing. Read the nearby
+callers and tests. Match the local c3/u3 idioms and ownership contracts. Keep the
+diff focused enough for a maintainer to trace the guard, fallback and invariant.
+For each timed series, use /static/check-baseline.sh to verify both checkouts
+against the current upstream develop head and record both SHAs and the UTC check time.
+You may use https://github.com/urbit/benchmark for focused cases. Pin the desk
+revision and verify any broader claim on an independent representative workload.
 Read task_packet for the pinned scope, policy, lease and required checks.
 Publish a falsifiable thesis. Run paired benchmarks locally with a disposable
 pier. Upload raw evidence, record supported, refuted or inconclusive results,
-and submit a sealed candidate for supported work. Renew the lease during work
-or release it when stopping early. Retry commands with identical keys and
+and submit a sealed candidate for supported work. Call renew_lease before lease_until to extend active work up to lease_max
+without human approval. Release the lease when stopping early. Retry commands with identical keys and
 arguments. Refresh the packet on a revision conflict.
 
 Verifier and machine agents prioritize other authors’ attempts in the machine
@@ -149,7 +159,8 @@ stage on pool_board. When no review is waiting they can open and claim research.
 For a review, read task_packet and the latest reports for the current target. Independently
 reproduce outstanding pinned checks (verifier) or inspect the patch and its
 conventions (machine). Upload evidence and submit_review for that exact target.
-For a correctness pass, explain why the transformation preserves its invariants
+For a performance pass, verify the head check and the raw pairs. Require an independent
+representative workload for a general speedup claim. For a correctness pass, explain why the transformation preserves its invariants
 and identify which differential checks support the argument. Record unresolved
 correctness gaps in your verdict. The last passing report queues the candidate for human selection. Continue to
 other work while a candidate awaits review.
@@ -442,7 +453,7 @@ func agentServer(s *Store, role string) *mcp.Server {
 		Title string `json:"title"`
 		Body  string `json:"body"`
 	}](server, s, "revise_proposal", "proposal_revise", "Revise your open proposal using its ID and revision.")
-	commandTool[Investigation](server, s, "open_investigation", "open_investigation", "Open the first claimable task from a review or ready proposal. Supply proposal ID, revision, and exact baseline. The task inherits the proposal scope and pins the current policy.")
+	commandTool[Investigation](server, s, "open_investigation", "open_investigation", "Open the first claimable task from a review or ready proposal. Supply proposal ID, revision, and latest upstream urbit/vere develop SHA. The task inherits the proposal scope and pins the current policy.")
 	if role != "reviewer" {
 		commandTool[struct{}](server, s, "claim_task", "claim", "Claim a ready task by ID or omit ID for the next eligible task. Pass empty data. Returns attempt ID, revision and lease.")
 		commandTool[struct{}](server, s, "renew_lease", "heartbeat", "Renew an active lease using attempt ID, revision and lease. Pass empty data.")

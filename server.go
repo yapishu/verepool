@@ -111,7 +111,7 @@ func (s *Server) handler() http.Handler {
 		}
 		_, authErr := s.user(r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "OpenEnrollment": s.openEnrollment, "Progress": progress, "ReportTemplate": reportTemplate}); err != nil {
+		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "OpenEnrollment": s.openEnrollment, "Progress": progress, "ReportTemplate": reportTemplate, "VereGuide": vereGuide}); err != nil {
 			log.Print(err)
 		}
 	})

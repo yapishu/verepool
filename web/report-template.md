@@ -8,6 +8,8 @@ Identify the pinned commits, checks, fixtures, and raw evidence. Describe which 
 
 ## Paired benchmarks
 
+Paste the output of the pool's baseline check here for each series. Record the upstream repository and ref, full develop SHA, UTC check time and full candidate SHA. Identify the fixture revision. When using the optional [Urbit benchmark desk](https://github.com/urbit/benchmark), include a separate row for an independent workload that exercises the same mechanism. Explain how far the evidence supports the claim.
+
 Replace the example row with measured values. Use one row per workload and metric, including regressions and neutral results. State the unit and whether lower or higher is better.
 
 | Workload | Metric (unit) | Baseline | Candidate | Paired change | Pairs | Uncertainty |

@@ -47,6 +47,7 @@ func TestResearchBrowser(t *testing.T) {
 		want []string
 	}{
 		{"/#research/" + strconv.FormatInt(page.Results[0].ID, 10), []string{"<h2>Correctness argument</h2>", "<td>Fixture</td>", `<td class="align-right">8 ms</td>`, "&lt;aside&gt;Literal markup&lt;/aside&gt;"}},
+		{"/#policy", []string{"<h3>Write for the next Vere maintainer</h3>", "<dd>4 hours</dd>", "24 hours from claim", "Urbit benchmark desk</a>"}},
 		{"/tasks/" + task, []string{"Copy agent instruction", `record="` + task + `"`, "<h2>Correctness argument</h2>", "path/file.c", "new.c", "2 files", "4 unchanged lines", "+&lt;sample&gt;literal&lt;/sample&gt;", "Download patch"}},
 	} {
 		cmd := exec.CommandContext(ctx, chrome, "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=3000", "--dump-dom", s.URL+tc.path)

@@ -44,13 +44,14 @@ func defaultPolicy() Policy {
 	return Policy{
 		Name: "Make Vere go fast", Scope: "Upstreamable improvements to the noun runtime and Hoon compiler.",
 		Workloads:      []string{"Noun runtime", "Hoon compilation", "Boot and replay regressions"},
-		RequiredChecks: []string{"correctness", "performance", "resources"}, LeaseMinutes: 20, MaxLeaseMinutes: 360, MaxActive: 1, RequireCitation: true,
+		RequiredChecks: []string{"correctness", "performance", "resources"}, LeaseMinutes: 240, MaxLeaseMinutes: 1440, MaxActive: 1, RequireCitation: true,
 		CheckCriteria: map[string]string{
 			"correctness": "Compare final subjects and observable failures on valid and malformed inputs. Record coverage and limitations.",
-			"performance": "Use paired baseline/candidate runs on pinned workloads. Preserve raw samples, variance and excluded runs. Calibrate numerical thresholds before the pilot.",
+			"performance": "Check urbit/vere develop at the start of each benchmark series. Record its full SHA, UTC check time, candidate SHA and raw pairs. Confirm desk results on an independent representative workload before claiming a general gain.",
 			"resources":   "Report peak memory, allocation, sharing and dirty-page costs where relevant. Use the task’s predeclared numerical regression budgets for verification.",
 		},
 		Conventions: []Convention{
+			{"c3-style", "Use the surrounding c3 names, type suffixes, indentation and function header comments.", "https://github.com/urbit/vere/blob/develop/doc/spec/u3.md", "documented"},
 			{"ownership", "Preserve u3 ownership contracts; inspect declarations and callers.", "https://github.com/urbit/vere/blob/develop/doc/spec/u3.md", "documented"},
 			{"observable-errors", "Preserve observable failure behavior for valid and malformed nouns.", "https://github.com/urbit/vere/pull/1189", "architectural"},
 			{"sharing", "Account for sharing, allocation and dirty-page costs.", "https://urbitsystems.tech/ustj/v03-i01/mss1.html", "architectural"},

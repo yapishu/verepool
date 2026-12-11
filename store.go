@@ -139,9 +139,15 @@ func audit(tx *sql.Tx, u User, entity, action string, body any, t time.Time) err
 	return err
 }
 func getPolicy(tx *sql.Tx, n int) (Policy, error) {
+	return readPolicy(tx.QueryRow(`SELECT body FROM policies WHERE id=?`, n))
+}
+func currentPolicy(tx *sql.Tx) (Policy, error) {
+	return readPolicy(tx.QueryRow(`SELECT body FROM policies ORDER BY id DESC LIMIT 1`))
+}
+func readPolicy(row *sql.Row) (Policy, error) {
 	var raw string
 	var p Policy
-	err := tx.QueryRow(`SELECT body FROM policies WHERE id=?`, n).Scan(&raw)
+	err := row.Scan(&raw)
 	if err != nil {
 		return p, err
 	}
@@ -486,7 +492,7 @@ func (s *Store) packet(u User, attemptID string) (map[string]any, error) {
 			}
 			for _, p := range state.Policies {
 				if p.ID == t.PolicyID {
-					packet := map[string]any{"attempt": a, "task": t, "policy": p, "report_template": reportTemplate, "instructions": "Follow the pinned scope and conventions. Renew the lease before expiry. Submit raw evidence, not only a performance claim. Never run experiments on a production pier."}
+					packet := map[string]any{"attempt": a, "task": t, "policy": p, "report_template": reportTemplate, "vere_guide": vereGuide, "instructions": "Follow the pinned scope and conventions. Renew the lease before expiry. Submit raw evidence, not only a performance claim. Never run experiments on a production pier."}
 					for _, proposal := range state.Proposals {
 						if proposal.ID == t.ProposalID && proposal.Source != 0 {
 							packet["source_experiment"] = proposal.Source

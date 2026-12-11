@@ -37,7 +37,7 @@ func TestPublicProgress(t *testing.T) {
 			}
 		}
 	}
-	f.now = f.now.Add(time.Hour)
+	f.now = f.now.Add(4 * time.Hour)
 	overview, err = f.s.overview(t.Context(), rankBy("", ""))
 	must(t, err)
 	if overview.Queues[0].Count != 8 || overview.Queues[1].Count != 0 {

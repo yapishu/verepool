@@ -211,7 +211,7 @@ func TestExpiryFencesOldWriterAndPreservesThesis(t *testing.T) {
 	r := cmd(t, f, f.author, "claim", f.taskReady(t), 0, map[string]any{}, "")
 	f.acmd(t, f.author, "thesis", r.ID, Thesis{"keep this", "source", "test", "fail", "risks"})
 	old := f.attempt(t, r.ID)
-	f.now = f.now.Add(21 * time.Minute)
+	f.now = f.now.Add(4 * time.Hour)
 	next := cmd(t, f, f.other, "claim", f.task, 0, map[string]any{}, "")
 	if next.ID == r.ID {
 		t.Fatal("old attempt reused")
@@ -222,6 +222,24 @@ func TestExpiryFencesOldWriterAndPreservesThesis(t *testing.T) {
 	}
 	reject(t, f, f.author, Command{"heartbeat", old.ID, a.Revision, old.LeaseToken, []byte(`{}`)}, 410)
 }
+func TestLeaseRenewalWindowAndCeiling(t *testing.T) {
+	f := setup(t)
+	start := f.now
+	claim := cmd(t, f, f.author, "claim", f.taskReady(t), 0, struct{}{}, "")
+	a := f.attempt(t, claim.ID)
+	if a.LeaseUntil != start.Add(4*time.Hour).Unix() || a.LeaseMax != start.Add(24*time.Hour).Unix() {
+		t.Fatal("unexpected initial work window")
+	}
+	for elapsed := 3 * time.Hour; elapsed < 24*time.Hour; elapsed += 3 * time.Hour {
+		f.now = start.Add(elapsed)
+		f.acmd(t, f.author, "heartbeat", a.ID, struct{}{})
+		a = f.attempt(t, a.ID)
+		if a.LeaseUntil != min(f.now.Add(4*time.Hour).Unix(), start.Add(24*time.Hour).Unix()) {
+			t.Fatal("renewal must extend from now up to the original ceiling")
+		}
+	}
+}
+
 func TestIdempotencyReplaysLostResponseAndRejectsReuse(t *testing.T) {
 	f := setup(t)
 	task := f.taskReady(t)
@@ -256,8 +274,8 @@ func TestPolicyPinningAndPermissions(t *testing.T) {
 	cmd(t, f, f.author, "claim", task, 0, map[string]any{}, "")
 	state, err := f.s.snapshot(f.author)
 	must(t, err)
-	if state.Tasks[0].PolicyID != 1 || state.Attempts[0].LeaseUntil != f.now.Add(20*time.Minute).Unix() {
-		t.Fatal("policy changed assigned task")
+	if state.Tasks[0].PolicyID != 1 || state.Attempts[0].LeaseUntil != f.now.Add(5*time.Minute).Unix() {
+		t.Fatal("task must keep its research policy and start its lease under the current assignment limits")
 	}
 	p.RequiredChecks = nil
 	if p.validate() == nil {

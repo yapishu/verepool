@@ -45,6 +45,8 @@ const activeAttempt = (t) =>
   (t.state === "done"
     ? state.attempts.find((a) => a.task_id === t.id)
     : undefined);
+const duration = (minutes) => minutes % 60 === 0
+  ? `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}` : `${minutes} minutes`;
 const policyFor = (t) => state.policies.find((p) => p.id === t.policy_id);
 function toast(s) {
   $("#toast").textContent = s;
@@ -251,13 +253,14 @@ function render() {
     const p = currentPolicy();
     header(
       "Campaign policy",
-      `Version ${p.id}. Changes apply to new tasks.`,
+      `Version ${p.id}. Research criteria are pinned when a task opens.`,
       state.me.role === "admin"
         ? btn("Edit policy", "policy", "", "primary")
         : "",
     );
     $("#content").innerHTML =
-      `<div class="detail-grid"><section class="panel"><h2>${esc(p.policy.name)}</h2><p>${esc(p.policy.scope)}</p><h3>Workloads</h3><ul>${p.policy.workloads.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><h3>Required checks</h3>${p.policy.required_checks.map((x) => `<p><strong>${esc(x)}</strong>${p.policy.check_criteria?.[x] ? `<br><span class="muted">${esc(p.policy.check_criteria[x])}</span>` : ""}</p>`).join("")}<h3>Assignment limits</h3><dl class="kv"><dt>Expiry</dt><dd>${p.policy.lease_minutes} minutes</dd><dt>Ceiling</dt><dd>${p.policy.max_lease_minutes} minutes</dd><dt>Active work</dt><dd>${p.policy.max_active_per_contributor} lease(s) per contributor</dd><dt>Citation</dt><dd>${p.policy.require_citation ? "Required" : "Optional"}</dd></dl><details><summary>Policy JSON</summary><div class="policy-json">${pretty(p.policy)}</div></details></section><section class="panel"><h2>Conventions</h2>${p.policy.conventions.map((c) => `<div class="convention"><h3>${esc(c.id)} · ${badge(c.authority)}</h3><p>${esc(c.rule)}</p><a href="${esc(c.source)}" target="_blank" rel="noreferrer">Source</a></div>`).join("")}</section></div>`;
+      `<div class="detail-grid"><section class="panel"><h2>${esc(p.policy.name)}</h2><p>${esc(p.policy.scope)}</p><h3>Workloads</h3><ul>${p.policy.workloads.map((x) => `<li>${esc(x)}</li>`).join("")}</ul><h3>Required checks</h3>${p.policy.required_checks.map((x) => `<p><strong>${esc(x)}</strong>${p.policy.check_criteria?.[x] ? `<br><span class="muted">${esc(p.policy.check_criteria[x])}</span>` : ""}</p>`).join("")}<h3>Assignment limits</h3><dl class="kv"><dt>Initial window</dt><dd>${duration(p.policy.lease_minutes)}</dd><dt>Total with renewals</dt><dd>${duration(p.policy.max_lease_minutes)} from claim or resume</dd><dt>Active work</dt><dd>${p.policy.max_active_per_contributor} lease(s) per contributor</dd><dt>Citation</dt><dd>${p.policy.require_citation ? "Required" : "Optional"}</dd></dl><p>Call <code>renew_lease</code> before expiry to extend active work. Release the assignment when you stop early.</p><details><summary>Policy JSON</summary><div class="policy-json">${pretty(p.policy)}</div></details></section><section class="panel"><h2>Conventions</h2>${p.policy.conventions.map((c) => `<div class="convention"><h3>${esc(c.id)} · ${badge(c.authority)}</h3><p>${esc(c.rule)}</p><a href="${esc(c.source)}" target="_blank" rel="noreferrer">Source</a></div>`).join("")}</section></div>
+       <section class="panel section-gap"><h2>Vere contribution guide</h2>${markdown($("#vere-guide").content.textContent)}</section>`;
     return;
   }
   if (page === "people") {
@@ -601,13 +604,13 @@ async function action(name, id) {
       return;
     case "investigate":
       modal("Open investigation","The assignment uses this proposal’s title and scope.",[
-        field("baseline","Exact baseline commit SHA"),
+        field("baseline","Latest upstream urbit/vere develop SHA"),
       ],async d=>{const task=await command("open_investigation",p.id,p.revision,d);location.hash="task/"+task.id;},"Open task");
       return;
     case "task-create":
       modal(
         "Create task",
-        "The current campaign policy is pinned to this task. Use an exact upstream commit, not a branch name.",
+        "The current campaign policy is pinned to this task. Resolve the full SHA of upstream urbit/vere develop before opening the task.",
         [
           field("title", "Task title", "text", p.title),
           field(
@@ -855,7 +858,7 @@ async function action(name, id) {
     case "policy":
       modal(
         "Edit campaign policy",
-        "Edit scope, workloads, check names, conventions and lease limits. Publishing creates a new version; existing tasks keep their assigned policy.",
+        "Edit scope, workloads, check names, conventions and lease limits. Research criteria apply to new tasks. Assignment limits apply to new leases and renewals.",
         [
           field(
             "policy",

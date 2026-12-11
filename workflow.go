@@ -30,7 +30,7 @@ type Assignment struct {
 }
 
 type Investigation struct {
-	Baseline string `json:"baseline" jsonschema:"Exact full commit SHA for the comparison baseline, resolved in your checkout."`
+	Baseline string `json:"baseline" jsonschema:"Exact full commit SHA for the comparison baseline, resolved from upstream urbit/vere refs/heads/develop."`
 }
 
 type Patch struct {
@@ -283,7 +283,7 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if t.State != "ready" {
 			return result, conflict("task is already claimed or no longer ready")
 		}
-		p, err := getPolicy(tx, t.PolicyID)
+		p, err := currentPolicy(tx)
 		if err != nil {
 			return result, err
 		}
@@ -329,7 +329,12 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	p, err := getPolicy(tx, t.PolicyID)
+	var p Policy
+	if c.Op == "resume" || c.Op == "heartbeat" {
+		p, err = currentPolicy(tx)
+	} else {
+		p, err = getPolicy(tx, t.PolicyID)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -338,7 +343,7 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if err = ownLease(a, u, c, now); err != nil {
 			return result, err
 		}
-		a.LeaseUntil = min(now.Add(time.Duration(p.LeaseMinutes)*time.Minute).Unix(), a.LeaseMax)
+		a.LeaseUntil = max(a.LeaseUntil, min(now.Add(time.Duration(p.LeaseMinutes)*time.Minute).Unix(), a.LeaseMax))
 	case "release":
 		if err = ownLease(a, u, c, now); err != nil {
 			return result, err

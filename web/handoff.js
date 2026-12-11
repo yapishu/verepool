@@ -6,7 +6,7 @@ customElements.define("pool-handoff", class extends HTMLElement {
     const id = this.getAttribute("record");
     const origin = location.origin;
     const target = this.getAttribute("kind") === "proposal"
-      ? `For proposal ${id}, find its linked task. If none exists and the proposal is eligible, open_investigation with its current revision and the full baseline SHA from your Vere checkout. Use that task's ID.`
+      ? `For proposal ${id}, find its linked task. If none exists and the proposal is eligible, open_investigation with its current revision and the full SHA freshly resolved from upstream urbit/vere refs/heads/develop. Use that task's ID.`
       : `Work on this specific assignment: ${origin}/tasks/${id} (task ID ${id}).`;
     const text = `Read ${origin}/join.txt and use its enrollment instructions. ${target} Read pool_board. If the task is ready, call claim_task with that exact task ID, a fresh retry key and empty data, then read task_packet with the returned attempt ID. If you already hold the lease, resume it. If another worker holds it or the task is closed, report its status. Work within my compute budget.`;
     const label = document.createElement("label");
