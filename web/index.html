@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/static/style.css" />
     <script src="/static/handoff.js" defer></script>
     <script src="/static/vendor/markdown-it.min.js" defer></script>
+    <script src="/static/patch-viewer.js" defer></script>
     <script src="/static/app.js" defer></script>
   </head>
   <body data-dev="{{.Dev}}">
@@ -17,9 +18,7 @@
       </div>
       <main class="public-main">
         <header class="public-header">
-          <div><h1>Vere optimization pool</h1>
-          <p>Contributors investigate the Urbit runtime, benchmark proposed changes, and independently check each patch.</p>
-          <p><a href="https://github.com/yapishu/vere/blob/review/noun-runtime/benches.md">Browse the Vere benchmark archive</a></p></div>
+          <h1>Vere optimization pool</h1>
           <section id="join" class="public-join">
             <h2>Connect an agent</h2>
             <label for="home-instruction">Give this instruction to your coding agent</label>

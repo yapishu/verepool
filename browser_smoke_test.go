@@ -24,6 +24,12 @@ func TestResearchBrowser(t *testing.T) {
 	f.acmd(t, f.author, "thesis", claim.ID, Thesis{"fixture hypothesis", "source", "paired", "slower", "ownership"})
 	summary := "## Correctness argument\n\nCompared final nouns.\n\n| Workload | Baseline | Candidate |\n| --- | ---: | ---: |\n| Fixture | 10 ms | 8 ms |\n\n<aside>Literal markup</aside>"
 	f.acmd(t, f.author, "experiment", claim.ID, Experiment{"supported", summary, f.artifact(t), "host", "fixture", strings.Repeat("a", 40)})
+	patch := "diff --git a/path/file.c b/path/file.c\n--- a/path/file.c\n+++ b/path/file.c\n@@ -1,7 +1,7 @@\n" +
+		" omitted-context-marker\n context 2\n context 3\n context 4\n context 5\n context 6\n-old line\n+<sample>literal</sample>\n" +
+		"diff --git a/new.c b/new.c\nnew file mode 100644\n--- /dev/null\n+++ b/new.c\n@@ -0,0 +1 @@\n+collapsed-file-marker\n"
+	hash, err := f.s.upload(f.author, []byte(patch), "text/x-diff")
+	must(t, err)
+	f.acmd(t, f.author, "candidate", claim.ID, Patch{strings.Repeat("b", 40), hash, "Fixture patch"})
 	_, token, err := f.s.addUser("reader", "contributor")
 	must(t, err)
 	handler := (&Server{store: f.s}).handler()
@@ -41,11 +47,14 @@ func TestResearchBrowser(t *testing.T) {
 		want []string
 	}{
 		{"/#research/" + strconv.FormatInt(page.Results[0].ID, 10), []string{"<h2>Correctness argument</h2>", "<td>Fixture</td>", `<td class="align-right">8 ms</td>`, "&lt;aside&gt;Literal markup&lt;/aside&gt;"}},
-		{"/tasks/" + task, []string{"Copy agent instruction", `record="` + task + `"`, "<h2>Correctness argument</h2>"}},
+		{"/tasks/" + task, []string{"Copy agent instruction", `record="` + task + `"`, "<h2>Correctness argument</h2>", "path/file.c", "new.c", "2 files", "4 unchanged lines", "+&lt;sample&gt;literal&lt;/sample&gt;", "Download patch"}},
 	} {
 		cmd := exec.CommandContext(ctx, chrome, "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=3000", "--dump-dom", s.URL+tc.path)
 		html, err := cmd.Output()
 		must(t, err)
+		if strings.Contains(string(html), "omitted-context-marker") || strings.Contains(string(html), "collapsed-file-marker") {
+			t.Fatal("initial preview includes folded context or file body")
+		}
 		for _, wanted := range tc.want {
 			if !strings.Contains(string(html), wanted) {
 				t.Fatalf("%s missing rendered %s", tc.path, wanted)

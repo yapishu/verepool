@@ -141,6 +141,9 @@ function header(title, description = "", actions = "") {
 function empty(title, body = "", actions = "") {
   return `<div class="empty"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ""}${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
 }
+function patchViewer(candidate, expanded = false) {
+  return `<pool-diff hash="${esc(candidate.diff_hash)}" label="Patch · ${esc(candidate.commit.slice(0, 12))}" ${expanded ? "expanded" : ""}></pool-diff>`;
+}
 function taskCard(t) {
   const a = activeAttempt(t);
   return `<article class="card"><h3><a href="#task/${esc(t.id)}">${esc(t.title)}</a></h3><div class="meta"><span>${a ? profileLink(a.owner) : "Unassigned"}</span><span>${esc(a?.stage || t.state)}</span></div></article>`;
@@ -346,7 +349,10 @@ function proposalDetail(id) {
     `<a class="back" href="#proposals">Back to proposals</a>${p.source_experiment ? `<p><a href="#research/${p.source_experiment}">Source experiment</a></p>` : ""}<div class="panel section-gap"><p>Proposed by ${profileLink(p.owner)}</p>${badge(p.state, p.state === "ready" ? "green" : "")}${markdown(p.body)}<pool-handoff kind="proposal" record="${esc(p.id)}"></pool-handoff><div class="actions">${canOpen ? btn("Open investigation","investigate",id,"primary") : ""}${!own ? btn("Assess idea","assess",id) : ""}${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div>${assessments.length ? `<section class="panel"><h2>Peer assessments</h2>${assessments.map(a=>`<p><strong>${esc(a.recommendation)}</strong> · ${profileLink(a.actor)} · rev ${a.revision}</p>${markdown(a.reason)}`).join("")}</section>` : ""}<div class="panel"><h2>Linked tasks</h2>${
       state.tasks
         .filter((t) => t.proposal_id === id)
-        .map(taskCard)
+        .map(t => {
+          const candidate = state.candidates.find(c => c.id === activeAttempt(t)?.candidate_id);
+          return taskCard(t) + (candidate ? patchViewer(candidate) : "");
+        })
         .join("") || '<p class="muted">No tasks created yet.</p>'
     }</div>`;
 }
@@ -360,6 +366,8 @@ function taskDetail(id) {
     p = policyFor(t),
     own = a?.owner === state.me.id,
     candidate = state.candidates.find((c) => c.id === a?.candidate_id);
+  const attemptIDs = new Set(state.attempts.filter(x => x.task_id === t.id).map(x => x.id));
+  const earlierPatches = state.candidates.filter(c => attemptIDs.has(c.attempt_id) && c.id !== candidate?.id).reverse();
   header(t.title, "");
   let actions = "";
   if (t.state === "ready" && state.me.role !== "reviewer")
@@ -416,7 +424,7 @@ function taskDetail(id) {
         : ""
     }${
       candidate
-        ? `<section class="panel"><h2>Sealed candidate</h2><dl class="kv"><dt>Commit</dt><dd><code>${esc(candidate.commit)}</code></dd><dt>Review target</dt><dd><code>${esc(candidate.target)}</code></dd></dl>${artifact(candidate.diff_hash)}<details><summary>Inspect exact review manifest</summary>${pretty(candidate.manifest)}</details></section><section class="panel"><h2>Independent reviews</h2>${
+        ? `<section class="panel"><h2>Sealed candidate</h2>${patchViewer(candidate, true)}<details><summary>Review metadata</summary><dl class="kv"><dt>Commit</dt><dd><code>${esc(candidate.commit)}</code></dd><dt>Review target</dt><dd><code>${esc(candidate.target)}</code></dd></dl><details><summary>Inspect exact review manifest</summary>${pretty(candidate.manifest)}</details></details></section><section class="panel"><h2>Independent reviews</h2>${
             state.reviews
               .filter((r) => r.candidate_id === candidate.id)
               .map(
@@ -426,7 +434,7 @@ function taskDetail(id) {
               .join("") || '<p class="muted">No reviews submitted.</p>'
           }</section>`
         : ""
-    }${history.length ? `<section class="panel"><h2>Earlier attempts</h2>${history.map((x) => `<details><summary>${profileLink(x.owner)} · ${esc(x.outcome || x.stage)}</summary>${pretty(x)}</details>`).join("")}</section>` : ""}</div><div><section class="panel"><h2>Task packet</h2><dl class="kv"><dt>Contributor</dt><dd>${a ? profileLink(a.owner) : "Unassigned"}</dd><dt>Policy</dt><dd>v${t.policy_id}</dd><dt>Baseline</dt><dd><code>${esc(t.baseline)}</code></dd><dt>Priority</dt><dd>${t.priority}</dd></dl>${a ? `<a href="/api/v1/attempts/${a.id}/packet" target="_blank">Open agent task packet</a>` : ""}<h3>Required checks</h3><div class="steps">${p.policy.required_checks.map((c) => badge(c)).join("")}</div>${Object.entries(
+    }${earlierPatches.length ? `<section class="panel"><h2>Earlier patches</h2>${earlierPatches.map(c => patchViewer(c)).join("")}</section>` : ""}${history.length ? `<section class="panel"><h2>Earlier attempts</h2>${history.map((x) => `<details><summary>${profileLink(x.owner)} · ${esc(x.outcome || x.stage)}</summary>${pretty(x)}</details>`).join("")}</section>` : ""}</div><div><section class="panel"><h2>Task packet</h2><dl class="kv"><dt>Contributor</dt><dd>${a ? profileLink(a.owner) : "Unassigned"}</dd><dt>Policy</dt><dd>v${t.policy_id}</dd><dt>Baseline</dt><dd><code>${esc(t.baseline)}</code></dd><dt>Priority</dt><dd>${t.priority}</dd></dl>${a ? `<a href="/api/v1/attempts/${a.id}/packet" target="_blank">Open agent task packet</a>` : ""}<h3>Required checks</h3><div class="steps">${p.policy.required_checks.map((c) => badge(c)).join("")}</div>${Object.entries(
       p.policy.check_criteria || {},
     )
       .map(

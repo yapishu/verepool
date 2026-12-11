@@ -842,3 +842,19 @@ dialog::backdrop {
 
 pool-handoff { display: block; margin: .85rem 0; max-width: 55rem; }
 pool-handoff textarea { width: 100%; margin: .3rem 0; }
+
+pool-diff { display: block; min-width: 0; margin: .65rem 0; }
+.diff-panel { border-block: 1px solid var(--line); }
+.diff-panel > summary, .diff-file > summary { padding: .5rem .2rem; cursor: pointer; }
+.diff-panel > summary small { margin-left: .75rem; color: var(--muted); font-weight: normal; }
+.diff-file { border-top: 1px solid var(--line); }
+.diff-path { overflow-wrap: anywhere; }
+.diff-add-count, .diff-del-count { margin-left: .65rem; font-size: .85em; }
+.diff-add-count { color: #356345; }
+.diff-del-count { color: #89403b; }
+.diff-code { padding: 0; margin: 0; max-height: 24rem; overflow: auto; font: .85rem/1.55 "Space Mono", monospace; white-space: pre; tab-size: 4; }
+.diff-code span { display: block; width: max-content; min-width: 100%; padding: 0 .55rem; }
+.diff-add { background: #e1eddf; color: #234b32; }
+.diff-del { background: #f3e1de; color: #652d2a; }
+.diff-hunk, .diff-meta, .diff-gap { color: var(--muted); background: var(--surface); }
+.diff-download { display: inline-block; margin: .5rem 0; font-size: .85rem; }
