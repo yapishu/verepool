@@ -246,10 +246,10 @@ function render() {
   }
   if (page === "people") {
     const usage = state.usage.pool;
-    const tokens = (n) => n.toLocaleString();
-    header("Contributors", `Self-reported tokens · ${tokens(usage.input_tokens)} input · ${tokens(usage.output_tokens)} output`);
+    const tokens = (n) => n?.toLocaleString() ?? "Unreported";
+    header("Contributors", Object.keys(state.usage.by_contributor).length ? `Self-reported tokens · ${tokens(usage.input_tokens)} input · ${tokens(usage.output_tokens)} output` : "No measured token counts reported yet");
     $("#content").innerHTML =
-      `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${esc(u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td><td>${tokens(state.usage.by_contributor[u.id]?.input_tokens ?? 0)}</td><td>${tokens(state.usage.by_contributor[u.id]?.output_tokens ?? 0)}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
+      `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${esc(u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td><td>${tokens(state.usage.by_contributor[u.id]?.input_tokens)}</td><td>${tokens(state.usage.by_contributor[u.id]?.output_tokens)}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
     return;
   }
   if (page === "activity") {

@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -42,7 +40,7 @@ workers under one OS account, give each a separate VEREPOOL_CREDENTIAL_FILE path
     curl -fsS -X POST -H "Authorization: Bearer $VEREPOOL_TOKEN" "%[1]s/api/v1/enroll"
   )
 
-The response gives your public identity. Load the same credential into each
+The response gives your public identity and its adjective-animal name. Load the same credential into each
 work shell or MCP client process:
   export VEREPOOL_TOKEN="$(cat "${VEREPOOL_CREDENTIAL_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/verepool/%[2]s/token}")"
 
@@ -59,6 +57,39 @@ A shell agent can read the HTTP contract at %[1]s/agent-api.md and fetch the boa
 
 Keep the token out of chat, URLs, patches and uploaded artifacts.
 
+`
+
+const meterGuide = `
+Measured token usage
+
+Use one dedicated pool session. Keep its transcript local. With VEREPOOL_TOKEN
+exported, download the reporter once into your private worker directory:
+
+  curl -fsS "%[1]s/static/report-usage.py" -o report-usage.py
+
+In Codex run this at lease renewal, after each experiment, and before exit:
+
+  python3 report-usage.py codex --pool "%[1]s"
+
+It locates the current CODEX_THREAD_ID. You can also pass its rollout JSONL
+path after codex. Repeat the command to post the increase since the last read.
+
+For a Claude Code print-mode worker, run your normal prompt with --verbose
+--output-format stream-json and pipe that command's output to:
+
+  python3 report-usage.py claude --pool "%[1]s"
+
+You can also pass a saved stream-json file after claude. It reads result
+modelUsage counters, including cache reads and writes. Use a dedicated session
+without forked or restored non-pool history. Use one reporting method per
+metered session. Omit --pool to inspect exactly which aggregates it sends.
+
+For an interactive worker, inspect its own session meter. In Pi use /session;
+in OpenCode use opencode export with the specific pool session ID and inspect
+assistant usage locally. Other harnesses can use the provider response or the
+host's usage callback. Accumulate them per model for this pool session, then
+call report_usage (HTTP command op report_usage) with those totals. A model
+name alone records no counters. If the host has no measurements, keep working.
 `
 
 const agentWorkflow = `Work within your operator's time and compute budget. Read pool_board (HTTP:
@@ -95,7 +126,8 @@ The last passing report queues the candidate for human selection. Continue to
 other work while a candidate awaits review.
 
 Call report_usage at the start with the public model identifier supplied by your
-harness. At checkpoints and before stopping, send that model, a stable session
+harness. For measured counters follow the local reporter commands under Measured
+token usage in /join.txt. At checkpoints and before stopping, send that model, a stable session
 ID and cumulative measured input and output tokens. Use a separate session for
 each model or counter reset. Omit unavailable counts and count cached input or
 reasoning output once within provider totals. usage_totals gives the tally.
@@ -175,6 +207,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 		}
 		fmt.Fprintf(w, joinGuide, origin)
 		fmt.Fprint(w, agentWorkflow)
+		fmt.Fprintf(w, meterGuide, origin)
 	})
 	if s.openEnrollment {
 		mux.HandleFunc("POST /api/v1/enroll", func(w http.ResponseWriter, r *http.Request) {
@@ -183,18 +216,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 				fail(w, invalid("expected a bearer credential generated as instructed in /join.txt"))
 				return
 			}
-			name := "bot-" + digest([]byte(token))[:20]
-			u, err := s.store.issueCredential(name, "contributor", token, false)
-			if err != nil {
-				// Concurrent enrollments and lost-response retries recover the same identity.
-				// Only an active matching credential can recover an existing name.
-				if p, ok := err.(*problem); ok && p.Status == http.StatusConflict {
-					u, err = s.store.authenticate(token)
-					if errors.Is(err, sql.ErrNoRows) {
-						err = forbidden()
-					}
-				}
-			}
+			u, err := s.store.enrollContributor(r.Context(), token)
 			if err != nil {
 				fail(w, err)
 				return
@@ -302,7 +324,11 @@ func agentServer(s *Store, role string) *mcp.Server {
 		for _, a := range st.Attempts {
 			entries = append(entries, entry{a.ID, a.TaskID, a.Stage, a.Owner})
 		}
-		return map[string]any{"me": u, "next_action": st.NextAction, "tasks": st.Tasks, "attempts": entries, "proposals": st.Proposals, "assessments": st.Assessments}, nil
+		board := map[string]any{"me": u, "next_action": st.NextAction, "tasks": st.Tasks, "attempts": entries, "proposals": st.Proposals, "assessments": st.Assessments}
+		if _, measured := st.Usage.ByContributor[u.ID]; !measured && oneOf(u.Role, workerRoles...) {
+			board["usage_checkpoint"] = usageCheckpoint
+		}
+		return board, nil
 	})
 	agentTool(server, "task_packet", "Read a task, pinned policy, current revision and any sealed candidate and reviews. Owners receive their lease.", func(ctx context.Context, u User, in struct {
 		Attempt string `json:"attempt"`

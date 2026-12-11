@@ -20,9 +20,10 @@ type publicUpdate struct {
 }
 
 type publicOverview struct {
-	Usage   TokenCounts
-	Queues  []publicQueue
-	Updates []publicUpdate
+	MeteredSessions int
+	Usage           TokenCounts
+	Queues          []publicQueue
+	Updates         []publicUpdate
 }
 
 func (s *Store) overview(ctx context.Context) (publicOverview, error) {
@@ -32,7 +33,7 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 		{Name: "In review", Empty: "No candidates awaiting review."},
 		{Name: "Ready for selection", Empty: "No independently checked patches yet."},
 	}}
-	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0) FROM token_usage`).Scan(&view.Usage.Input, &view.Usage.Output); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0) FROM token_usage`).Scan(&view.MeteredSessions, &view.Usage.Input, &view.Usage.Output); err != nil {
 		return view, err
 	}
 	// A dormant pool can have expired leases awaiting its next workspace command.

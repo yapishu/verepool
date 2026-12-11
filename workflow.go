@@ -122,7 +122,12 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 			return result, err
 		}
 		result.ID = u.ID
-		result.Message = "Session usage recorded"
+		if d.Input == nil {
+			result.Message = "Model registered. This report contains no token counters."
+			result.UsageCheckpoint = usageCheckpoint
+		} else {
+			result.Message = fmt.Sprintf("Session totals recorded: %d input and %d output tokens", *d.Input, *d.Output)
+		}
 		return result, nil
 	case "assess_proposal":
 		var d AssessmentInput
@@ -277,7 +282,7 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if err = taskState(tx, t.ID, "working"); err != nil {
 			return result, err
 		}
-		return Result{a.ID, 1, a.LeaseToken, "Task claimed"}, nil
+		return Result{ID: a.ID, Revision: 1, Lease: a.LeaseToken, Message: "Task claimed"}, nil
 	case "reopen":
 		if err := requireRole(u, "admin"); err != nil {
 			return result, err

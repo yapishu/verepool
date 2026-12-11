@@ -203,10 +203,11 @@ type Command struct {
 	Data     json.RawMessage `json:"data"`
 }
 type Result struct {
-	ID       string `json:"id"`
-	Revision int    `json:"revision"`
-	Lease    string `json:"lease,omitempty"`
-	Message  string `json:"message"`
+	UsageCheckpoint string `json:"usage_checkpoint,omitempty"`
+	ID              string `json:"id"`
+	Revision        int    `json:"revision"`
+	Lease           string `json:"lease,omitempty"`
+	Message         string `json:"message"`
 }
 type problem struct {
 	Status  int    `json:"-"`

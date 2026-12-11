@@ -51,6 +51,10 @@ func openStore(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = migrateBotNames(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db, now: time.Now}, nil
 }
 func (s *Store) init() error {
@@ -249,6 +253,9 @@ func (s *Store) command(ctx context.Context, u User, key string, c Command) (Res
 	result, err := s.execute(tx, u, c)
 	if err != nil {
 		return Result{}, err
+	}
+	if oneOf(u.Role, workerRoles...) && oneOf(c.Op, "claim", "heartbeat", "experiment", "candidate", "review", "release") {
+		result.UsageCheckpoint = usageCheckpoint
 	}
 	// Fencing tokens are secrets: retain in the private retry record, never the activity feed.
 	safe := c

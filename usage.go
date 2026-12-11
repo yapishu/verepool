@@ -9,6 +9,8 @@ import (
 
 var publicModelID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$`)
 
+const usageCheckpoint = "Report cumulative input_tokens and output_tokens from your pool session now. The local reporter and harness commands are in /join.txt under Measured token usage. If counters are unavailable, continue the work and connect the reporter at the harness."
+
 func recordUsage(tx *sql.Tx, actor string, d UsageReport, now time.Time) error {
 	if blank(d.Session) || len(d.Session) > 128 || (d.Model != "" && !publicModelID.MatchString(d.Model)) {
 		return invalid("supply a session ID up to 128 bytes and a public model identifier when known")
