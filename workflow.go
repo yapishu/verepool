@@ -21,6 +21,18 @@ type Experiment struct {
 	Workloads   string `json:"workloads"`
 	Baseline    string `json:"baseline"`
 }
+type Assignment struct {
+	Proposal string `json:"proposal"`
+	Title    string `json:"title"`
+	Body     string `json:"body"`
+	Baseline string `json:"baseline"`
+	Priority int    `json:"priority,omitempty"`
+}
+
+type Investigation struct {
+	Baseline string `json:"baseline" jsonschema:"Exact full commit SHA for the comparison baseline, resolved in your checkout."`
+}
+
 type Patch struct {
 	Commit  string `json:"commit"`
 	Diff    string `json:"diff"`
@@ -74,9 +86,6 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		result.Message = "Policy published; existing tasks keep their pinned version"
 		return result, err
 	case "propose":
-		if err := requireRole(u, "admin", "contributor"); err != nil {
-			return result, err
-		}
 		var d struct {
 			Title, Body string
 			Source      int64 `json:"source_experiment"`
@@ -103,6 +112,51 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 				return result, invalid("source_experiment must name a recorded experiment")
 			}
 		}
+		return result, err
+	case "report_usage":
+		var d UsageReport
+		if err := decode(c.Data, &d); err != nil {
+			return result, err
+		}
+		if blank(d.Session) || len(d.Session) > 128 || d.Input < 0 || d.Output < 0 || d.Input > 1_000_000_000_000 || d.Output > 1_000_000_000_000 {
+			return result, invalid("supply a session ID (up to 128 bytes) and cumulative input/output counts between 0 and one trillion")
+		}
+		res, err := tx.Exec(`INSERT INTO token_usage VALUES (?,?,?,?) ON CONFLICT(actor,session) DO UPDATE SET input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens WHERE input_tokens<=excluded.input_tokens AND output_tokens<=excluded.output_tokens`, u.ID, d.Session, d.Input, d.Output)
+		if err != nil {
+			return result, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return result, err
+		}
+		if n == 0 {
+			return result, conflict("session counters cannot decrease")
+		}
+		result.ID = u.ID
+		result.Message = "Session usage recorded"
+		return result, nil
+	case "assess_proposal":
+		var d AssessmentInput
+		if err := decode(c.Data, &d); err != nil {
+			return result, err
+		}
+		if !oneOf(d.Recommendation, "pursue", "revise", "defer") || blank(d.Reason) {
+			return result, invalid("recommend pursue, revise or defer and explain why")
+		}
+		var owner string
+		var rev int
+		if err := tx.QueryRow(`SELECT owner,revision FROM proposals WHERE id=?`, c.ID).Scan(&owner, &rev); err != nil {
+			return result, missing(err)
+		}
+		if owner == u.ID {
+			return result, forbidden()
+		}
+		if err := revision(c.Revision, rev); err != nil {
+			return result, err
+		}
+		_, err := tx.Exec(`INSERT INTO proposal_assessments VALUES (?,?,?,?,?) ON CONFLICT(proposal_id,revision,actor) DO UPDATE SET recommendation=excluded.recommendation,reason=excluded.reason`, c.ID, rev, u.ID, d.Recommendation, d.Reason)
+		result.Revision = rev
+		result.Message = "Peer assessment recorded"
 		return result, err
 	case "proposal_revise", "proposal_decide":
 		var owner, state string
@@ -151,13 +205,7 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if err := requireRole(u, "admin"); err != nil {
 			return result, err
 		}
-		var d struct {
-			Proposal string `json:"proposal"`
-			Title    string `json:"title"`
-			Body     string `json:"body"`
-			Baseline string `json:"baseline"`
-			Priority int    `json:"priority"`
-		}
+		var d Assignment
 		if err := decode(c.Data, &d); err != nil {
 			return result, err
 		}
@@ -171,16 +219,43 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if state != "ready" {
 			return result, invalid("proposal must be accepted for investigation")
 		}
-		var policy int
-		if err := tx.QueryRow(`SELECT max(id) FROM policies`).Scan(&policy); err != nil {
+		return createAssignment(tx, d, now)
+	case "open_investigation":
+		var in Investigation
+		if err := decode(c.Data, &in); err != nil {
 			return result, err
 		}
-		result.ID = id("t_")
-		result.Revision = 1
-		_, err := tx.Exec(`INSERT INTO tasks VALUES (?,?,?,?,?,?,?,'ready',1,?)`, result.ID, d.Proposal, d.Title, d.Body, d.Baseline, policy, d.Priority, stamp(now))
-		return result, err
+		if !sha(in.Baseline) {
+			return result, invalid("exact baseline commit SHA required")
+		}
+		d := Assignment{Proposal: c.ID, Baseline: in.Baseline}
+		var state string
+		var rev int
+		err := tx.QueryRow(`SELECT title,body,state,revision FROM proposals WHERE id=?`, c.ID).Scan(&d.Title, &d.Body, &state, &rev)
+		if err != nil {
+			return result, missing(err)
+		}
+		if err = revision(c.Revision, rev); err != nil {
+			return result, err
+		}
+		if !oneOf(state, "ready", "review") {
+			return result, invalid("proposal must be open for investigation")
+		}
+		var exists bool
+		if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE proposal_id=?)`, c.ID).Scan(&exists); err != nil {
+			return result, err
+		}
+		if exists {
+			return result, conflict("proposal already has a task; inspect the board")
+		}
+		if state == "review" {
+			if _, err = tx.Exec(`UPDATE proposals SET state='ready',revision=revision+1 WHERE id=?`, c.ID); err != nil {
+				return result, err
+			}
+		}
+		return createAssignment(tx, d, now)
 	case "claim":
-		if err := requireRole(u, "admin", "contributor"); err != nil {
+		if err := requireRole(u, "admin", "contributor", "machine", "verifier"); err != nil {
 			return result, err
 		}
 		if c.ID == "" {
@@ -380,6 +455,17 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if err = s.recordReview(tx, u, &a, p, d, now); err != nil {
 			return result, err
 		}
+		if d.Kind != "human" {
+			err := reviewGates(tx, a.CandidateID, p)
+			if err == nil {
+				a.Stage = "human"
+				result.Message = "Ready for human selection"
+			} else if _, pending := err.(*problem); pending {
+				a.Stage = "machine"
+			} else {
+				return result, err
+			}
+		}
 	case "advance":
 		if u.ID != a.Owner && !oneOf(u.Role, "admin", "reviewer") {
 			return result, forbidden()
@@ -431,6 +517,12 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 	}
 	return result, nil
 }
+func createAssignment(tx *sql.Tx, d Assignment, now time.Time) (Result, error) {
+	result := Result{ID: id("t_"), Revision: 1, Message: "Task ready to claim"}
+	_, err := tx.Exec(`INSERT INTO tasks VALUES (?,?,?,?,?,(SELECT max(id) FROM policies),?,'ready',1,?)`, result.ID, d.Proposal, d.Title, d.Body, d.Baseline, d.Priority, stamp(now))
+	return result, err
+}
+
 func capacity(tx *sql.Tx, u User, p Policy) error {
 	var count int
 	err := tx.QueryRow(`SELECT count(*) FROM attempts WHERE owner=? AND stage IN ('assigned','thesis','experiment','patch')`, u.ID).Scan(&count)
@@ -464,9 +556,6 @@ func (s *Store) recordReview(tx *sql.Tx, u User, a *Attempt, p Policy, d ReviewI
 		if err := requireRole(u, "verifier"); err != nil {
 			return err
 		}
-		if a.Stage != "machine" {
-			return invalid("resume candidate review before changing verification")
-		}
 		if !oneOf(d.Check, p.RequiredChecks...) || !oneOf(d.Verdict, "pass", "fail", "incomplete", "inconclusive", "infra") {
 			return invalid("expected a required check and a valid verification verdict")
 		}
@@ -476,9 +565,6 @@ func (s *Store) recordReview(tx *sql.Tx, u User, a *Attempt, p Policy, d ReviewI
 	case "machine":
 		if err := requireRole(u, "machine"); err != nil {
 			return err
-		}
-		if a.Stage != "machine" {
-			return invalid("machine review has already closed")
 		}
 		if !oneOf(d.Verdict, "pass", "changes", "judgment") {
 			return invalid("machine verdict must be pass, changes or judgment")

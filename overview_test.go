@@ -26,7 +26,7 @@ func TestPublicProgress(t *testing.T) {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, path, nil))
 		html := response.Body.String()
-		for _, wanted := range []string{"Ready to claim", "Recent activity", "Measure dispatch", "verification · pass", "Requested human review"} {
+		for _, wanted := range []string{"Ready to claim", "Recent activity", "Measure dispatch", "verification · pass", "Ready for selection"} {
 			if response.Code != 200 || !strings.Contains(html, wanted) {
 				t.Fatalf("%s missing %q (status %d)", path, wanted, response.Code)
 			}

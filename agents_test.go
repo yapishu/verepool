@@ -23,7 +23,6 @@ func (b testBearer) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestAgentHandoff(t *testing.T) {
 	f := setup(t)
-	task := f.taskReady(t)
 	server := httptest.NewServer((&Server{store: f.s}).handler())
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
@@ -89,8 +88,8 @@ func TestAgentHandoff(t *testing.T) {
 	must(t, err)
 	reviewTool := false
 	for _, tool := range list.Tools {
-		if tool.Name == "claim_task" {
-			t.Fatal("verifier can claim")
+		if tool.Name == "publish_policy" {
+			t.Fatal("verifier can administer policies")
 		}
 		if tool.Name == "submit_review" {
 			reviewTool = true
@@ -104,12 +103,21 @@ func TestAgentHandoff(t *testing.T) {
 	if board.Me != worker {
 		t.Fatal("incorrect board identity")
 	}
-	args := map[string]any{"key": idKey(), "id": task, "data": map[string]string{}}
+	var proposal, assessment, assignment Result
+	call(sess, "propose_work", map[string]any{"key": idKey(), "data": map[string]string{"title": "Measure dispatch", "body": "Pair runs on matched fixtures"}}, &proposal)
+	call(review, "assess_proposal", map[string]any{"key": idKey(), "id": proposal.ID, "revision": proposal.Revision, "data": AssessmentInput{"pursue", "Small, falsifiable experiment"}}, &assessment)
+	call(sess, "open_investigation", map[string]any{"key": idKey(), "id": proposal.ID, "revision": proposal.Revision, "data": Investigation{strings.Repeat("a", 40)}}, &assignment)
+	args := map[string]any{"key": idKey(), "id": assignment.ID, "data": map[string]string{}}
 	var claim, retry Result
 	call(sess, "claim_task", args, &claim)
 	call(sess, "claim_task", args, &retry)
 	if claim.Lease == "" || claim != retry {
 		t.Fatal("claim retry did not return its lease")
+	}
+	var sideIdea Result
+	call(sess, "propose_work", map[string]any{"key": idKey(), "data": map[string]string{"title": "Investigate sharing", "body": "Measure allocation on shared nouns"}}, &sideIdea)
+	if sideIdea.ID == proposal.ID {
+		t.Fatal("unable to record another idea during a lease")
 	}
 	packetArgs := map[string]string{"attempt": claim.ID}
 	var packet struct {
@@ -144,7 +152,33 @@ func TestAgentHandoff(t *testing.T) {
 		t.Fatal("missing sealed target")
 	}
 	call(review, "upload_evidence", map[string]string{"text": "fixture verification"}, &evidence)
-	mutate("submit_review", review, "", r.Revision, map[string]string{"kind": "verification", "check": defaultPolicy().RequiredChecks[0], "verdict": "pass", "target": packet.Candidate.Target, "evidence": evidence.Hash, "summary": "verified fixture"})
+	for _, check := range defaultPolicy().RequiredChecks {
+		r = mutate("submit_review", review, "", r.Revision, ReviewInput{Kind: "verification", Check: check, Verdict: "pass", Target: packet.Candidate.Target, Evidence: evidence.Hash, Summary: "Verified independently"})
+	}
+	_, machineToken := issue("machine-worker", "machine")
+	machine := connect(machineToken)
+	defer machine.Close()
+	r = mutate("submit_review", machine, "", r.Revision, ReviewInput{Kind: "machine", Verdict: "pass", Target: packet.Candidate.Target, Evidence: evidence.Hash, Summary: "Reviewed changes"})
+	call(review, "task_packet", packetArgs, &packet)
+	if packet.Attempt.Stage != "human" {
+		t.Fatal("candidate missing from selection queue")
+	}
+	_, humanToken, err := f.s.addUser("selection", "reviewer")
+	must(t, err)
+	human := connect(humanToken)
+	defer human.Close()
+	mutate("submit_review", human, "", r.Revision, ReviewInput{Kind: "human", Verdict: "accept", Target: packet.Candidate.Target, Summary: "Select this patch"})
+	for _, v := range []struct {
+		client        *mcp.ClientSession
+		input, output int64
+	}{{sess, 100, 20}, {sess, 140, 32}, {sess, 140, 32}, {review, 40, 8}} {
+		call(v.client, "report_usage", map[string]any{"key": idKey(), "data": UsageReport{"fixture", v.input, v.output}}, &r)
+	}
+	var usage UsageTally
+	call(sess, "usage_totals", map[string]any{}, &usage)
+	if usage.Pool != (TokenCounts{180, 40}) || usage.ByContributor[worker.ID] != (TokenCounts{140, 32}) {
+		t.Fatalf("invalid usage tally %+v", usage)
+	}
 	_, err = f.s.db.Exec("UPDATE credentials SET revoked=1 WHERE user_id=?", worker.ID)
 	must(t, err)
 	if _, err = sess.ListTools(ctx, nil); err == nil {

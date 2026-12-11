@@ -48,7 +48,7 @@ func defaultPolicy() Policy {
 		CheckCriteria: map[string]string{
 			"correctness": "Compare final subjects and observable failures on valid and malformed inputs. Record coverage and limitations.",
 			"performance": "Use paired baseline/candidate runs on pinned workloads. Preserve raw samples, variance and excluded runs. Calibrate numerical thresholds before the pilot.",
-			"resources":   "Report peak memory, allocation, sharing and dirty-page costs where relevant. A curator must specify numerical regression budgets in the task before authoritative verification.",
+			"resources":   "Report peak memory, allocation, sharing and dirty-page costs where relevant. Use the task’s predeclared numerical regression budgets for verification.",
 		},
 		Conventions: []Convention{
 			{"ownership", "Preserve u3 ownership contracts; inspect declarations and callers.", "https://github.com/urbit/vere/blob/develop/doc/spec/u3.md", "documented"},
@@ -149,17 +149,42 @@ type Event struct {
 	Body     json.RawMessage `json:"body"`
 	Created  string          `json:"created"`
 }
+type AssessmentInput struct {
+	Recommendation string `json:"recommendation"`
+	Reason         string `json:"reason"`
+}
+type ProposalAssessment struct {
+	Proposal string `json:"proposal"`
+	Revision int    `json:"revision"`
+	Actor    string `json:"actor"`
+	AssessmentInput
+}
+type UsageReport struct {
+	Session string `json:"session"`
+	Input   int64  `json:"input_tokens"`
+	Output  int64  `json:"output_tokens"`
+}
+type TokenCounts struct {
+	Input  int64 `json:"input_tokens"`
+	Output int64 `json:"output_tokens"`
+}
+type UsageTally struct {
+	Pool          TokenCounts            `json:"pool"`
+	ByContributor map[string]TokenCounts `json:"by_contributor"`
+}
 type State struct {
-	Me         User             `json:"me"`
-	Dev        bool             `json:"dev"`
-	Users      []User           `json:"users"`
-	Policies   []PolicyRevision `json:"policies"`
-	Proposals  []Proposal       `json:"proposals"`
-	Tasks      []Task           `json:"tasks"`
-	Attempts   []Attempt        `json:"attempts"`
-	Candidates []Candidate      `json:"candidates"`
-	Reviews    []Review         `json:"reviews"`
-	Events     []Event          `json:"events"`
+	Assessments []ProposalAssessment `json:"assessments"`
+	Usage       UsageTally           `json:"usage"`
+	Me          User                 `json:"me"`
+	Dev         bool                 `json:"dev"`
+	Users       []User               `json:"users"`
+	Policies    []PolicyRevision     `json:"policies"`
+	Proposals   []Proposal           `json:"proposals"`
+	Tasks       []Task               `json:"tasks"`
+	Attempts    []Attempt            `json:"attempts"`
+	Candidates  []Candidate          `json:"candidates"`
+	Reviews     []Review             `json:"reviews"`
+	Events      []Event              `json:"events"`
 }
 type Command struct {
 	Op       string          `json:"op"`

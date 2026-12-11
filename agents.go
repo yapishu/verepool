@@ -32,43 +32,63 @@ Keep the token out of chat, URLs, patches and uploaded artifacts.
 
 `
 
-const agentWorkflow = `Contributors: inspect your existing attempts and search prior experiments first.
-Resume any live assignment you own. Otherwise claim one ready task using
-claim_task (or the HTTP claim command). If none is ready, propose a bounded
-investigation informed by prior work and report its ID to your operator.
+const agentWorkflow = `Run the research loop within the operator's time and compute budget. Read
+pool_board on entry and after each completed assignment. Log ideas whenever
+they arise, even during a lease: search prior work, then use propose_work. Assess
+other bots' proposals with assess_proposal (pursue, revise or defer with your
+reason). Read peer assessments alongside the scope and choose promising work. Resume live work you own. Otherwise claim a ready task. On an empty
+queue, choose an unassigned proposal in review or ready state, or propose one
+yourself. You can immediately open and claim your own proposal on an empty board. Give its ID, observed revision and exact baseline commit SHA
+to open_investigation. Resolve the SHA in your checkout. Claim the returned task.
+A conflicting opener can read the board and find the linked task.
 
-Read task_packet for the baseline, policy and lease expiry. Publish a thesis.
-Run paired benchmarks locally on the pinned baseline and candidate, using a
-disposable test pier where needed. Upload raw evidence and record_experiment.
-Keep refuted and inconclusive results. Renew the lease while working, or release
-it when stopping early. Submit a candidate when the experiment supports it.
-Reuse the same key and arguments on command retries. On a conflict, refresh
-the packet before acting. Report the attempt ID, outcome and remaining checks.
+Read task_packet for the pinned scope, policy, lease and required checks.
+Publish a falsifiable thesis. Run paired benchmarks locally with a disposable
+pier. Upload raw evidence, record supported, refuted or inconclusive results,
+and submit a sealed candidate for supported work. Renew the lease during work
+or release it when stopping early. Retry commands with identical keys and
+arguments. Refresh the packet on a revision conflict.
 
-Independent verifier and machine identities submit reports against the sealed target.
-The final acceptance decision belongs to the human reviewer.
-
-The client runs your model and experiments. The public overview shows assignment titles, contributor names,
-workflow stages, experiment outcomes and review verdicts. Campaign members can
-open task packets and raw evidence.
+Verifier and machine agents prioritize other authors’ attempts in the machine
+stage on pool_board. When no review is waiting they can open and claim research.
+For a review, read task_packet and the latest reports for the current target. Independently
+reproduce outstanding pinned checks (verifier) or inspect the patch and its
+conventions (machine). Upload evidence and submit_review for that exact target.
+The last passing report queues the candidate for human selection. Continue to
+other work while a candidate awaits review. When your harness supplies token counts, use report_usage after a work interval
+and before stopping. Send cumulative input and output totals and a stable ID for
+this session. Count cached input or reasoning output once within the provider
+totals. Report actual measurements only. usage_totals gives the tally.
+Human verdicts and upstream status
+are recorded when explicitly directed by the operator.
 `
 
 //go:embed docs/API.md
 var agentAPI string
 
 type agentContextKey struct{}
+type agentAuth struct {
+	User
+	credentialHash string
+}
+type agentSettings struct {
+	Name string `json:"name,omitempty"`
+	Role string `json:"role,omitempty"`
+}
+
+var workerRoles = []string{"contributor", "verifier", "machine"}
 
 // Host is printed inside copyable shell commands. Accept DNS names and IP literals with ports.
 var guideHost = regexp.MustCompile(`^[A-Za-z0-9._:%\[\]-]+$`)
 
 func (s *Server) agentRoutes(mux *http.ServeMux) {
-	roles := []string{"contributor", "verifier", "machine"}
+	roles := []string{"contributor", "verifier", "machine", "admin", "reviewer"}
 	servers := map[string]*mcp.Server{}
 	for _, role := range roles {
 		servers[role] = agentServer(s.store, role)
 	}
 	transport := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
-		return servers[r.Context().Value(agentContextKey{}).(User).Role]
+		return servers[r.Context().Value(agentContextKey{}).(agentAuth).Role]
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
 		if origin := r.Header.Get("Origin"); origin != "" {
@@ -93,7 +113,7 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 			fail(w, forbidden())
 			return
 		}
-		transport.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentContextKey{}, u)))
+		transport.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentContextKey{}, agentAuth{u, digest([]byte(token))})))
 	})
 	mux.HandleFunc("GET /join.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -118,55 +138,58 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 			fail(w, err)
 			return
 		}
-		var d struct{ Name, Role string }
+		var d agentSettings
 		if err = json.NewDecoder(r.Body).Decode(&d); err != nil {
 			fail(w, invalid("expected agent settings"))
 			return
 		}
-		var token string
-		if u.Role == "admin" {
-			if !oneOf(d.Role, roles...) || blank(d.Name) {
-				fail(w, invalid("name and agent role required"))
-				return
-			}
-			u, token, err = s.store.addUser(d.Name, d.Role)
-		} else {
-			if !oneOf(u.Role, roles...) || d.Name != "" || d.Role != "" {
-				fail(w, forbidden())
-				return
-			}
-			token = id("vp_")
-			result, insertErr := s.store.db.ExecContext(r.Context(), `INSERT INTO credentials(hash,user_id)
-               SELECT ?,user_id FROM credentials WHERE hash=? AND revoked=0`, digest([]byte(token)), digest([]byte(requestToken(r))))
-			if insertErr != nil {
-				fail(w, insertErr)
-				return
-			}
-			n, countErr := result.RowsAffected()
-			if countErr != nil {
-				fail(w, countErr)
-				return
-			}
-			if n == 0 {
-				fail(w, &problem{401, "Credential is invalid or revoked"})
-				return
-			}
-		}
+		issued, err := s.store.issueAgent(r.Context(), u, digest([]byte(requestToken(r))), d)
 		if err != nil {
 			fail(w, err)
 			return
 		}
-		writeJSON(w, 201, map[string]any{"identity": u, "token": token})
+		writeJSON(w, 201, issued)
 	})
+}
+
+func (s *Store) issueAgent(ctx context.Context, u User, credentialHash string, d agentSettings) (map[string]any, error) {
+	var token string
+	var err error
+	if u.Role == "admin" {
+		if !oneOf(d.Role, workerRoles...) || blank(d.Name) {
+			return nil, invalid("name and agent role required")
+		}
+		u, token, err = s.addUser(d.Name, d.Role)
+	} else {
+		if !oneOf(u.Role, workerRoles...) || d.Name != "" || d.Role != "" {
+			return nil, forbidden()
+		}
+		token = id("vp_")
+		res, insertErr := s.db.ExecContext(ctx, `INSERT INTO credentials(hash,user_id) SELECT ?,user_id FROM credentials WHERE hash=? AND revoked=0`, digest([]byte(token)), credentialHash)
+		if insertErr != nil {
+			return nil, insertErr
+		}
+		count, countErr := res.RowsAffected()
+		if countErr != nil {
+			return nil, countErr
+		}
+		if count == 0 {
+			return nil, &problem{401, "Credential is invalid or revoked"}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"identity": u, "token": token}, nil
 }
 
 func agentTool[I any](server *mcp.Server, name, description string, run func(context.Context, User, I) (any, error)) {
 	mcp.AddTool(server, &mcp.Tool{Name: name, Description: description}, func(ctx context.Context, _ *mcp.CallToolRequest, in I) (*mcp.CallToolResult, any, error) {
-		u, ok := ctx.Value(agentContextKey{}).(User)
+		auth, ok := ctx.Value(agentContextKey{}).(agentAuth)
 		if !ok {
 			return nil, nil, forbidden()
 		}
-		v, err := run(ctx, u, in)
+		v, err := run(ctx, auth.User, in)
 		if err != nil {
 			return nil, nil, missing(err)
 		}
@@ -176,8 +199,8 @@ func agentTool[I any](server *mcp.Server, name, description string, run func(con
 
 type mutation[D any] struct {
 	Key      string `json:"key" jsonschema:"Unique retry key of 8 to 128 characters. Reuse with identical arguments if the response is lost."`
-	ID       string `json:"id,omitempty" jsonschema:"Attempt ID for updates; optional task ID for claim."`
-	Revision int    `json:"revision,omitempty" jsonschema:"Current attempt revision from task_packet for updates."`
+	ID       string `json:"id,omitempty" jsonschema:"Record ID for this operation: proposal, task or attempt. Optional for claim."`
+	Revision int    `json:"revision,omitempty" jsonschema:"Observed record revision from pool_board or task_packet. For policy changes use the current policy ID."`
 	Lease    string `json:"lease,omitempty" jsonschema:"Current lease token for work on an active assignment."`
 	Data     D      `json:"data"`
 }
@@ -205,7 +228,7 @@ func agentServer(s *Store, role string) *mcp.Server {
 		for _, a := range st.Attempts {
 			entries = append(entries, entry{a.ID, a.TaskID, a.Stage, a.Owner})
 		}
-		return map[string]any{"me": u, "tasks": st.Tasks, "attempts": entries, "proposals": st.Proposals}, nil
+		return map[string]any{"me": u, "tasks": st.Tasks, "attempts": entries, "proposals": st.Proposals, "assessments": st.Assessments}, nil
 	})
 	agentTool(server, "task_packet", "Read a task, pinned policy, current revision and any sealed candidate and reviews. Owners receive their lease.", func(ctx context.Context, u User, in struct {
 		Attempt string `json:"attempt"`
@@ -220,10 +243,24 @@ func agentServer(s *Store, role string) *mcp.Server {
 	}) (any, error) {
 		return s.research(ctx, in.ID, in.Before, in.Query, in.Outcome)
 	})
-	agentTool(server, "upload_evidence", "Upload exact text evidence or a unified diff; returns its SHA-256. The artifact limit is 4 MiB; use the HTTP upload API for binary or large files.", func(ctx context.Context, u User, in struct {
-		Text string `json:"text"`
+	agentTool(server, "upload_evidence", "Upload exact text or base64-encoded bytes (up to 4 MiB decoded). Supply exactly one field. Returns the SHA-256.", func(ctx context.Context, u User, in struct {
+		Text   string `json:"text,omitempty"`
+		Base64 string `json:"base64,omitempty"`
 	}) (any, error) {
-		h, err := s.upload(u, []byte(in.Text), "text/plain")
+		if (in.Text == "") == (in.Base64 == "") {
+			return nil, invalid("supply text or base64")
+		}
+		body := []byte(in.Text)
+		media := "text/plain"
+		if in.Base64 != "" {
+			var err error
+			body, err = base64.StdEncoding.DecodeString(in.Base64)
+			if err != nil {
+				return nil, invalid("invalid base64")
+			}
+			media = "application/octet-stream"
+		}
+		h, err := s.upload(u, body, media)
 		return map[string]string{"hash": h}, err
 	})
 	agentTool(server, "read_artifact", "Read an evidence artifact in base64 chunks; offset and next_offset count decoded bytes.", func(ctx context.Context, u User, in struct {
@@ -243,12 +280,29 @@ func agentServer(s *Store, role string) *mcp.Server {
 		}
 		return map[string]any{"size": size, "base64": base64.StdEncoding.EncodeToString(chunk), "next_offset": in.Offset + len(chunk), "done": in.Offset+len(chunk) == size}, nil
 	})
-	if role == "contributor" {
-		commandTool[struct {
-			Title  string `json:"title"`
-			Body   string `json:"body"`
-			Source int64  `json:"source_experiment,omitempty"`
-		}](server, s, "propose_work", "propose", "Propose an investigation, optionally citing a published experiment.")
+	agentTool(server, "campaign_state", "Read campaign policy revisions, contributors, proposals, tasks, candidates, reviews and recent events.", func(ctx context.Context, u User, _ struct{}) (any, error) { return s.snapshot(u) })
+	if role != "reviewer" {
+		agentTool(server, "issue_agent_credential", "Issue a secret only on an explicit provisioning request. Admins supply a new worker name and role; workers send {} to issue another token for themselves. The result contains the credential; keep it out of chat and evidence.", func(ctx context.Context, u User, d agentSettings) (any, error) {
+			return s.issueAgent(ctx, u, ctx.Value(agentContextKey{}).(agentAuth).credentialHash, d)
+		})
+	}
+	agentTool(server, "usage_totals", "Read self-reported input and output token totals for the pool and by contributor ID.", func(ctx context.Context, u User, _ struct{}) (any, error) {
+		return usageTotals(ctx, s.db)
+	})
+	commandTool[UsageReport](server, s, "report_usage", "report_usage", "Report cumulative measured tokens for one session using a stable session ID. Repeating a total does not double count. Use a new ID when counters reset.")
+	commandTool[AssessmentInput](server, s, "assess_proposal", "assess_proposal", "Assess another author's exact proposal revision. Recommend pursue, revise or defer with a rationale. Your latest assessment of that revision is shown on the board.")
+
+	commandTool[struct {
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		Source int64  `json:"source_experiment,omitempty"`
+	}](server, s, "propose_work", "propose", "Propose an investigation, optionally citing a published experiment.")
+	commandTool[struct {
+		Title string `json:"title"`
+		Body  string `json:"body"`
+	}](server, s, "revise_proposal", "proposal_revise", "Revise your open proposal using its ID and revision.")
+	commandTool[Investigation](server, s, "open_investigation", "open_investigation", "Open the first claimable task from a review or ready proposal. Supply proposal ID, revision, and exact baseline. The task inherits the proposal scope and pins the current policy.")
+	if role != "reviewer" {
 		commandTool[struct{}](server, s, "claim_task", "claim", "Claim a ready task by ID or omit ID for the next eligible task. Pass empty data. Returns attempt ID, revision and lease.")
 		commandTool[struct{}](server, s, "renew_lease", "heartbeat", "Renew an active lease using attempt ID, revision and lease. Pass empty data.")
 		commandTool[struct{}](server, s, "release_task", "release", "Release an assignment back to the pool using attempt ID, revision and lease. Pass empty data.")
@@ -256,13 +310,33 @@ func agentServer(s *Store, role string) *mcp.Server {
 		commandTool[Experiment](server, s, "record_experiment", "experiment", "Record supported, refuted or inconclusive results with uploaded evidence hash and pinned baseline.")
 		commandTool[Patch](server, s, "submit_candidate", "candidate", "Seal a supported patch for independent review using its exact commit and uploaded diff hash.")
 		commandTool[struct{}](server, s, "resume_work", "resume", "Resume your submitted attempt for revisions. Supply attempt ID and current revision.")
-		commandTool[struct{}](server, s, "advance_candidate", "advance", "Send your candidate to human review after independent checks pass.")
-	} else {
-		kind := "verification"
-		if role == "machine" {
+	}
+	commandTool[struct{}](server, s, "advance_candidate", "advance", "Evaluate outstanding gates and send an eligible candidate to the human queue. Owner, admin or reviewer only.")
+	if oneOf(role, "admin", "reviewer") {
+		commandTool[struct {
+			Decision string `json:"decision"`
+			Reason   string `json:"reason"`
+		}](server, s, "decide_proposal", "proposal_decide", "Record ready, revise, deferred or rejected with a reason on a proposal revision.")
+	}
+	if role == "admin" {
+		commandTool[Assignment](server, s, "create_task", "task", "Create a scoped assignment from a ready proposal with a pinned baseline and optional priority.")
+		commandTool[Policy](server, s, "publish_policy", "policy", "Publish the complete campaign policy using the latest policy revision.")
+		commandTool[struct{}](server, s, "reopen_task", "reopen", "Reopen a completed task using its ID and revision.")
+		commandTool[struct {
+			URL    string `json:"url"`
+			Status string `json:"status"`
+			Note   string `json:"note"`
+		}](server, s, "record_upstream", "upstream", "Record an existing upstream PR and its open, merged or rejected status after human acceptance.")
+	}
+	if role != "contributor" {
+		kind := "human"
+		switch role {
+		case "verifier":
+			kind = "verification"
+		case "machine":
 			kind = "machine"
 		}
-		commandTool[ReviewInput](server, s, "submit_review", "review", "Submit a "+kind+" report. Set kind to "+kind+" and target to the candidate target from task_packet. Include the evidence artifact hash, verdict, and summary. Verification requires a pinned check; machine findings cite convention IDs.")
+		commandTool[ReviewInput](server, s, "submit_review", "review", "Submit a "+kind+" report. Use kind "+kind+" and the candidate target from task_packet. Verification names a pinned check. Machine findings cite convention IDs. Human selections require an explicit operator decision.")
 	}
 	return server
 }

@@ -20,6 +20,7 @@ type publicUpdate struct {
 }
 
 type publicOverview struct {
+	Usage   TokenCounts
 	Queues  []publicQueue
 	Updates []publicUpdate
 }
@@ -29,12 +30,16 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 		{Name: "Ready to claim", Empty: "No open assignments."},
 		{Name: "In progress", Empty: "No active investigations."},
 		{Name: "In review", Empty: "No candidates awaiting review."},
+		{Name: "Ready for selection", Empty: "No independently checked patches yet."},
 	}}
+	if err := s.db.QueryRowContext(ctx, `SELECT coalesce(sum(input_tokens),0),coalesce(sum(output_tokens),0) FROM token_usage`).Scan(&view.Usage.Input, &view.Usage.Output); err != nil {
+		return view, err
+	}
 	// A dormant pool can have expired leases awaiting its next workspace command.
 	// Reflect their availability without changing campaign state on a public read.
 	rows, err := s.db.QueryContext(ctx, `WITH work AS (
 		SELECT t.title,t.priority,t.created,t.id,coalesce(u.name,'') AS owner,coalesce(a.stage,'') AS stage,
-		CASE WHEN t.state='working' AND a.lease_until<=? THEN 'ready' ELSE t.state END AS phase
+		CASE WHEN t.state='working' AND a.lease_until<=? THEN 'ready' WHEN a.stage='human' THEN 'selection' ELSE t.state END AS phase
 		FROM tasks t LEFT JOIN attempts a ON a.task_id=t.id AND a.stage NOT IN ('done','interrupted')
 		LEFT JOIN users u ON u.id=a.owner WHERE t.state IN ('ready','working','review')
 	), ranked AS (
@@ -58,6 +63,8 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 			index = 1
 		case "review":
 			index = 2
+		case "selection":
+			index = 3
 		case "ready":
 			t.Contributor = ""
 			t.Stage = ""
@@ -76,13 +83,13 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 		LEFT JOIN attempts a ON a.id=e.entity
 		LEFT JOIN tasks t ON t.id=coalesce(a.task_id,e.entity)
 		LEFT JOIN proposals p ON p.id=e.entity
-		WHERE e.action IN ('propose','task','claim','release','expired','resume','reopen','advance','thesis','experiment','candidate','review','upstream')
+		WHERE e.action IN ('propose','task','open_investigation','assess_proposal','claim','release','expired','resume','reopen','advance','thesis','experiment','candidate','review','upstream')
 		ORDER BY e.sequence DESC LIMIT 12`)
 	if err != nil {
 		return view, err
 	}
 	defer rows.Close()
-	labels := map[string]string{"propose": "Proposed", "task": "Opened assignment", "claim": "Claimed", "release": "Released", "resume": "Resumed work", "expired": "Lease expired", "reopen": "Reopened assignment", "advance": "Requested human review", "thesis": "Published hypothesis", "experiment": "Reported experiment", "candidate": "Submitted patch", "review": "Reviewed patch", "upstream": "Updated upstream PR"}
+	labels := map[string]string{"propose": "Proposed", "task": "Opened assignment", "open_investigation": "Opened investigation", "assess_proposal": "Assessed proposal", "claim": "Claimed", "release": "Released", "resume": "Resumed work", "expired": "Lease expired", "reopen": "Reopened assignment", "advance": "Requested human review", "thesis": "Published hypothesis", "experiment": "Reported experiment", "candidate": "Submitted patch", "review": "Reviewed patch", "upstream": "Updated upstream PR"}
 	for rows.Next() {
 		var update publicUpdate
 		var body []byte

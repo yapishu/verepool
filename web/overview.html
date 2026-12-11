@@ -8,6 +8,7 @@
     {{else}}<p class="muted">{{.Empty}}</p>{{end}}
   </section>{{end}}
 </section>
+<p class="usage-line">Self-reported tokens · {{.Usage.Input}} input · {{.Usage.Output}} output</p>
 <section class="public-updates">
   <h2>Recent activity</h2>
   {{if .Updates}}<ol>{{range .Updates}}<li>

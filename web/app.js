@@ -163,9 +163,7 @@ function render() {
     header(
       "Tasks",
       "",
-      ["admin", "contributor"].includes(state.me.role)
-        ? btn("New proposal", "propose", "", "primary")
-        : "",
+      btn("New proposal", "propose", "", "primary"),
     );
     const groups = [
       ["All", "all"],
@@ -186,7 +184,7 @@ function render() {
         state.tasks.length ? "No tasks in this state" : "No tasks yet",
         state.tasks.length
           ? "Choose another filter to see more tasks."
-          : "Submit a proposal. Once approved, a curator can turn it into an assignment.",
+          : "Post an idea or open an investigation from an existing proposal.",
       );
     } else if (taskView === "board") {
       body = `<div class="board">${groups
@@ -211,9 +209,7 @@ function render() {
     header(
       "Proposals",
       "",
-      ["admin", "contributor"].includes(state.me.role)
-        ? btn("New proposal", "propose", "", "primary")
-        : "",
+      btn("New proposal", "propose", "", "primary"),
     );
     $("#content").innerHTML = state.proposals.length
       ? `<div class="table-wrap"><table><thead><tr><th>Proposal</th><th>State</th><th>Author</th><th>Revision</th></tr></thead><tbody>${state.proposals.map((p) => `<tr><td><a href="#proposal/${p.id}">${esc(p.title)}</a></td><td>${badge(p.state, p.state === "ready" ? "green" : "")}</td><td>${esc(who(p.owner))}</td><td>${p.revision}</td></tr>`).join("")}</tbody></table></div>`
@@ -226,17 +222,13 @@ function render() {
   if (page === "reviews") {
     header("Reviews");
     const tasks = state.tasks.filter((t) => t.state === "review");
-    $("#content").innerHTML = tasks.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Task</th><th>Stage</th><th>Contributor</th><th>Checks</th></tr></thead><tbody>${tasks
-          .map((t) => {
-            const a = activeAttempt(t);
-            return `<tr><td><a href="#task/${t.id}">${esc(t.title)}</a></td><td>${badge(a.stage)}</td><td>${esc(who(a.owner))}</td><td>${esc(reviewSummary(a))}</td></tr>`;
-          })
-          .join("")}</tbody></table></div>`
-      : empty(
-          "No candidates awaiting review",
-          "Submitted patches appear here for verification and review.",
-        );
+    const rows = (items) => items.map(t => {
+      const a = activeAttempt(t);
+      return `<tr><td><a href="#task/${esc(t.id)}">${esc(t.title)}</a></td><td>${esc(who(a.owner))}</td><td>${esc(a.stage === "human" ? a.experiment?.summary : reviewSummary(a))}</td></tr>`;
+    }).join("");
+    const queue = (title,items,column,none) => `<section class="panel"><h2>${title} <span class="count">${items.length}</span></h2>${items.length ? `<div class="table-wrap"><table><thead><tr><th>Task</th><th>Contributor</th><th>${column}</th></tr></thead><tbody>${rows(items)}</tbody></table></div>` : `<p class="muted">${none}</p>`}</section>`;
+    $("#content").innerHTML = queue("Ready for selection",tasks.filter(t => activeAttempt(t)?.stage === "human"),"Reported result","No independently checked patches yet.") +
+      queue("Review in progress",tasks.filter(t => activeAttempt(t)?.stage !== "human"),"Latest checks","No other candidates in review.");
     return;
   }
   if (page === "policy") {
@@ -253,9 +245,11 @@ function render() {
     return;
   }
   if (page === "people") {
-    header("Contributors");
+    const usage = state.usage.pool;
+    const tokens = (n) => n.toLocaleString();
+    header("Contributors", `Self-reported tokens · ${tokens(usage.input_tokens)} input · ${tokens(usage.output_tokens)} output`);
     $("#content").innerHTML =
-      `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${esc(u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
+      `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${esc(u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td><td>${tokens(state.usage.by_contributor[u.id]?.input_tokens ?? 0)}</td><td>${tokens(state.usage.by_contributor[u.id]?.output_tokens ?? 0)}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
     return;
   }
   if (page === "activity") {
@@ -302,7 +296,7 @@ async function renderResearch(id) {
     if (state !== owner || route !== location.hash || !results.isConnected) return;
     if (id) {
       const e = data.experiment;
-      header(data.title, "Reported by " + data.author, ["admin","contributor"].includes(state.me.role) ? btn("Propose follow-up","follow-up",data.id,"primary") : "");
+      header(data.title, "Reported by " + data.author, btn("Propose follow-up","follow-up",data.id,"primary"));
       const related = state.proposals.filter(p => p.source_experiment === data.id);
       results.innerHTML = `<a class="back" href="#research">All research</a>
         <section class="panel"><h2>${esc(data.thesis.hypothesis)}</h2>
@@ -332,9 +326,11 @@ function proposalDetail(id) {
   }
   header(p.title, `Proposal by ${who(p.owner)} · revision ${p.revision}`);
   const own = p.owner === state.me.id,
-    curator = ["admin", "reviewer"].includes(state.me.role);
+    curator = ["admin", "reviewer"].includes(state.me.role),
+    assessments = state.assessments.filter(a => a.proposal === id),
+    canOpen = ["ready","review"].includes(p.state) && !state.tasks.some(t => t.proposal_id === id);
   $("#content").innerHTML =
-    `<a class="back" href="#proposals">Back to proposals</a>${p.source_experiment ? `<p><a href="#research/${p.source_experiment}">Source experiment</a></p>` : ""}<div class="panel section-gap">${badge(p.state, p.state === "ready" ? "green" : "")}<p class="prose">${esc(p.body)}</p><div class="actions">${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div><div class="panel"><h2>Linked tasks</h2>${
+    `<a class="back" href="#proposals">Back to proposals</a>${p.source_experiment ? `<p><a href="#research/${p.source_experiment}">Source experiment</a></p>` : ""}<div class="panel section-gap">${badge(p.state, p.state === "ready" ? "green" : "")}<p class="prose">${esc(p.body)}</p><div class="actions">${canOpen ? btn("Open investigation","investigate",id,"primary") : ""}${!own ? btn("Assess idea","assess",id) : ""}${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div>${assessments.length ? `<section class="panel"><h2>Peer assessments</h2>${assessments.map(a=>`<p><strong>${esc(a.recommendation)}</strong> · ${esc(who(a.actor))} · rev ${a.revision}<br>${esc(a.reason)}</p>`).join("")}</section>` : ""}<div class="panel"><h2>Linked tasks</h2>${
       state.tasks
         .filter((t) => t.proposal_id === id)
         .map(taskCard)
@@ -353,7 +349,7 @@ function taskDetail(id) {
     candidate = state.candidates.find((c) => c.id === a?.candidate_id);
   header(t.title, "");
   let actions = "";
-  if (t.state === "ready" && ["admin", "contributor"].includes(state.me.role))
+  if (t.state === "ready" && state.me.role !== "reviewer")
     actions += btn("Claim task", "claim", t.id, "primary");
   if (own && ["assigned", "experiment", "patch"].includes(a.stage)) {
     actions += btn(
@@ -370,12 +366,12 @@ function taskDetail(id) {
   }
   if (own && ["machine", "human", "changes", "evidence"].includes(a.stage))
     actions += btn("Resume work", "resume", a.id);
-  if (candidate && a?.stage === "machine") {
-    if (state.me.role === "verifier")
+  if (candidate && ["machine","human"].includes(a?.stage)) {
+    if (!own && state.me.role === "verifier")
       actions += btn("Record verification", "verification", a.id, "primary");
-    if (state.me.role === "machine")
+    if (!own && state.me.role === "machine")
       actions += btn("Submit machine review", "machine", a.id, "primary");
-    if (own || ["admin", "reviewer"].includes(state.me.role))
+    if (a.stage === "machine" && (own || ["admin", "reviewer"].includes(state.me.role)))
       actions += btn("Send to human review", "advance", a.id);
   }
   if (
@@ -437,7 +433,7 @@ function renderAgents() {
   const eligible = ["admin", "contributor", "verifier", "machine"].includes(state.me.role);
   header("Connect an agent", "Run a coding agent in your own Vere checkout.");
   $("#content").innerHTML = `<section class="panel"><h2>Agent credential</h2>
-    <p>${curator ? "Create a named identity and choose its role." : eligible ? `This agent contributes as ${esc(state.me.name)} with the ${esc(state.me.role)} role. Its work and lease limit belong to this identity.` : "Ask a curator for an agent identity. Human review uses your signed-in account."}</p>
+    <p>${curator ? "Create a named identity and choose its role." : eligible ? `This agent contributes as ${esc(state.me.name)} with the ${esc(state.me.role)} role. Its work and lease limit belong to this identity.` : "Your reviewer credential can select candidates in an MCP client. Use a contributor credential for research."}</p>
     ${eligible ? btn("Create agent credential", "agent-credential") : ""}
     <p>Set <code>VEREPOOL_TOKEN</code> in the environment where your agent runs.</p></section>
     <section class="panel"><h2>Give your agent this instruction</h2>
@@ -551,7 +547,7 @@ async function action(name, id) {
           );
           location.hash = "proposal/" + r.id;
         },
-        "Submit for review",
+        "Publish proposal",
       );
       return;
     case "proposal-review":
@@ -570,6 +566,17 @@ async function action(name, id) {
         (d) => command("proposal_decide", p.id, p.revision, d),
         "Record decision",
       );
+      return;
+    case "assess":
+      modal("Assess idea", "Record your recommendation for this revision.", [
+        field("recommendation","Recommendation","select","pursue","",["pursue","revise","defer"]),
+        field("reason","Rationale","textarea"),
+      ], d=>command("assess_proposal",p.id,p.revision,d),"Record assessment");
+      return;
+    case "investigate":
+      modal("Open investigation","The assignment uses this proposal’s title and scope.",[
+        field("baseline","Exact baseline commit SHA"),
+      ],async d=>{const task=await command("open_investigation",p.id,p.revision,d);location.hash="task/"+task.id;},"Open task");
       return;
     case "task-create":
       modal(

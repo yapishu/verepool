@@ -243,7 +243,11 @@ func (s *Server) handler() http.Handler {
 			fail(w, &problem{403, "same-origin request or Bearer credential required"})
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 4<<20)
+		limit := int64(4 << 20)
+		if r.URL.Path == "/mcp" {
+			limit = 6 << 20
+		} // Include the JSON envelope and base64 expansion.
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		mux.ServeHTTP(w, r)
 	})
 }

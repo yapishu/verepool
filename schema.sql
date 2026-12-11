@@ -50,3 +50,13 @@ CREATE TABLE IF NOT EXISTS proposal_sources (
  proposal_id TEXT PRIMARY KEY REFERENCES proposals(id), experiment_sequence INTEGER NOT NULL REFERENCES events(sequence)
 );
 PRAGMA user_version = 1;
+CREATE TABLE IF NOT EXISTS proposal_assessments (
+ proposal_id TEXT NOT NULL REFERENCES proposals(id), revision INTEGER NOT NULL,
+ actor TEXT NOT NULL REFERENCES users(id), recommendation TEXT NOT NULL, reason TEXT NOT NULL,
+ PRIMARY KEY(proposal_id,revision,actor)
+);
+CREATE TABLE IF NOT EXISTS token_usage (
+ actor TEXT NOT NULL REFERENCES users(id), session TEXT NOT NULL,
+ input_tokens INTEGER NOT NULL CHECK(input_tokens>=0), output_tokens INTEGER NOT NULL CHECK(output_tokens>=0),
+ PRIMARY KEY(actor,session)
+);

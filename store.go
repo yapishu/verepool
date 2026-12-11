@@ -261,8 +261,30 @@ func (s *Store) command(ctx context.Context, u User, key string, c Command) (Res
 	}
 	return result, nil
 }
+func usageTotals(ctx context.Context, db interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}) (UsageTally, error) {
+	tally := UsageTally{ByContributor: make(map[string]TokenCounts)}
+	rows, err := db.QueryContext(ctx, `SELECT actor,sum(input_tokens),sum(output_tokens) FROM token_usage GROUP BY actor`)
+	if err != nil {
+		return tally, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var actor string
+		var counts TokenCounts
+		if err := rows.Scan(&actor, &counts.Input, &counts.Output); err != nil {
+			return tally, err
+		}
+		tally.ByContributor[actor] = counts
+		tally.Pool.Input += counts.Input
+		tally.Pool.Output += counts.Output
+	}
+	return tally, rows.Err()
+}
+
 func (s *Store) snapshot(u User) (State, error) {
-	out := State{Me: u, Users: []User{}, Policies: []PolicyRevision{}, Proposals: []Proposal{}, Tasks: []Task{}, Attempts: []Attempt{}, Candidates: []Candidate{}, Reviews: []Review{}, Events: []Event{}}
+	out := State{Assessments: []ProposalAssessment{}, Me: u, Users: []User{}, Policies: []PolicyRevision{}, Proposals: []Proposal{}, Tasks: []Task{}, Attempts: []Attempt{}, Candidates: []Candidate{}, Reviews: []Review{}, Events: []Event{}}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return out, err
@@ -312,6 +334,21 @@ func (s *Store) snapshot(u User) (State, error) {
 		out.Proposals = append(out.Proposals, x)
 		return e
 	})
+	if err != nil {
+		return out, err
+	}
+	err = scan(`SELECT proposal_id,revision,actor,recommendation,reason FROM proposal_assessments ORDER BY proposal_id,revision,actor`, func(r *sql.Rows) error {
+		var a ProposalAssessment
+		if err := r.Scan(&a.Proposal, &a.Revision, &a.Actor, &a.Recommendation, &a.Reason); err != nil {
+			return err
+		}
+		out.Assessments = append(out.Assessments, a)
+		return nil
+	})
+	if err != nil {
+		return out, err
+	}
+	out.Usage, err = usageTotals(context.Background(), tx)
 	if err != nil {
 		return out, err
 	}
@@ -388,6 +425,9 @@ func artifactExists(tx *sql.Tx, hash string) error {
 	return nil
 }
 func (s *Store) upload(u User, b []byte, media string) (string, error) {
+	if len(b) > 4<<20 {
+		return "", &problem{413, "artifact limit is 4 MiB"}
+	}
 	h := digest(b)
 	tx, err := s.db.Begin()
 	if err != nil {

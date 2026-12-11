@@ -106,7 +106,9 @@ func (f *fixture) pass(t *testing.T, aID string) {
 		f.acmd(t, f.verifier, "review", aID, ReviewInput{Target: target, Kind: "verification", Check: check, Verdict: "pass", Summary: "Test fixture pass", Evidence: f.artifact(t)})
 	}
 	f.acmd(t, f.machine, "review", aID, ReviewInput{Target: target, Kind: "machine", Verdict: "pass", Summary: "Test fixture reviewed", Evidence: f.artifact(t)})
-	f.acmd(t, f.author, "advance", aID, map[string]any{})
+	if f.attempt(t, aID).Stage != "human" {
+		t.Fatal("passing reports did not advance candidate")
+	}
 }
 func reject(t *testing.T, f *fixture, u User, c Command, status int) {
 	t.Helper()
@@ -355,5 +357,60 @@ func TestStorePersistsAcrossRestart(t *testing.T) {
 	must(t, err)
 	if info.Mode().Perm()&0077 != 0 {
 		t.Fatal("database not private")
+	}
+}
+
+func TestSwarmProposalAndUsageBoundaries(t *testing.T) {
+	f := setup(t)
+	p := cmd(t, f, f.author, "propose", "", 0, map[string]string{"title": "Axis optimization", "body": "Compare two implementations"}, "")
+	assess := Command{"assess_proposal", p.ID, p.Revision, "", []byte(`{"recommendation":"pursue","reason":"well scoped"}`)}
+	reject(t, f, f.author, assess, 403)
+	cmd(t, f, f.other, "assess_proposal", p.ID, p.Revision, AssessmentInput{"pursue", "well scoped"}, "")
+	cmd(t, f, f.other, "assess_proposal", p.ID, p.Revision, AssessmentInput{"revise", "pin the workload"}, "")
+	st, err := f.s.snapshot(f.author)
+	must(t, err)
+	if len(st.Assessments) != 1 || st.Assessments[0].Recommendation != "revise" {
+		t.Fatal("peer counted twice")
+	}
+	open := Command{"open_investigation", p.ID, p.Revision, "", []byte(jsonText(Investigation{strings.Repeat("a", 40)}))}
+	cmd(t, f, f.reviewer, "proposal_decide", p.ID, p.Revision, map[string]string{"decision": "deferred", "reason": "awaiting workload"}, "")
+	reject(t, f, f.other, open, 409)
+	open.Revision++
+	reject(t, f, f.other, open, 422)
+	revised := cmd(t, f, f.author, "proposal_revise", p.ID, open.Revision, map[string]string{"title": "Axis optimization", "body": "Compare two implementations on a pinned workload"}, "")
+	open.Revision = revised.Revision
+	assignment, err := f.s.command(t.Context(), f.other, idKey(), open)
+	must(t, err)
+	st, err = f.s.snapshot(f.other)
+	must(t, err)
+	if len(st.Tasks) != 1 || st.Tasks[0].ID != assignment.ID || st.Tasks[0].Body != "Compare two implementations on a pinned workload" {
+		t.Fatal("task does not match approved scope")
+	}
+	open.Revision = st.Proposals[0].Revision
+	reject(t, f, f.verifier, open, 409)
+	cmd(t, f, f.author, "report_usage", "", 0, UsageReport{"run", 100, 20}, "")
+	reject(t, f, f.author, Command{"report_usage", "", 0, "", []byte(jsonText(UsageReport{"run", 120, 10}))}, 409)
+	reject(t, f, f.author, Command{"report_usage", "", 0, "", []byte(jsonText(UsageReport{"other", -1, 0}))}, 422)
+	st, err = f.s.snapshot(f.other)
+	must(t, err)
+	if st.Usage.Pool != (TokenCounts{100, 20}) {
+		t.Fatal("invalid report changed usage")
+	}
+}
+
+func TestSelectionRespondsToNewVerification(t *testing.T) {
+	f := setup(t)
+	a := f.candidate(t)
+	f.pass(t, a)
+	report := ReviewInput{Target: f.target(t, a), Kind: "verification", Check: "correctness", Verdict: "fail", Summary: "Independent rerun failed", Evidence: f.artifact(t)}
+	f.acmd(t, f.verifier, "review", a, report)
+	if f.attempt(t, a).Stage != "machine" {
+		t.Fatal("failing rerun left candidate in selection queue")
+	}
+	report.Verdict = "pass"
+	report.Summary = "Reproduced passing result"
+	f.acmd(t, f.verifier, "review", a, report)
+	if f.attempt(t, a).Stage != "human" {
+		t.Fatal("passing rerun did not restore selection eligibility")
 	}
 }
