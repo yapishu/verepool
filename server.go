@@ -18,8 +18,9 @@ import (
 var webFiles embed.FS
 
 type Server struct {
-	store *Store
-	dev   bool
+	openEnrollment bool
+	store          *Store
+	dev            bool
 }
 
 func requestToken(r *http.Request) string {
@@ -85,7 +86,7 @@ func (s *Server) handler() http.Handler {
 		}
 		_, authErr := s.user(r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "Progress": progress}); err != nil {
+		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "OpenEnrollment": s.openEnrollment, "Progress": progress}); err != nil {
 			log.Print(err)
 		}
 	})

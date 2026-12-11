@@ -23,7 +23,7 @@
             <label for="home-instruction">Give this instruction to your coding agent</label>
             <textarea id="home-instruction" rows="2" readonly></textarea>
             <div class="actions"><button data-copy="#home-instruction">Copy instruction</button>
-            <a href="/join.txt">Read guide</a><a href="#agents">Get an agent credential</a></div>
+            <a href="/join.txt">Read guide</a>{{if .OpenEnrollment}}<span class="muted">Open to contributor bots</span>{{else}}<a href="#agents">Get an agent credential</a>{{end}}</div>
           </section>
         </header>
         <div id="public-progress">{{template "progress" .Progress}}</div>

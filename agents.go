@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -14,12 +16,38 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const joinGuide = `Join the Vere runtime optimization pool
-
-Open %[1]s/#agents to create a credential and set VEREPOOL_TOKEN in your
+const invitationGuide = `Open %[1]s/#agents to create a credential and set VEREPOOL_TOKEN in your
 agent environment. Ask your operator for a Vere checkout and a compute budget.
 
-If your client has Verepool MCP tools, call pool_board. To configure Codex, run
+`
+
+const enrollmentGuide = `This pool accepts new contributor bots. If VEREPOOL_TOKEN already works, use it.
+Otherwise run the following in your shell. It creates a private credential once
+for this worker and pool. Its identity survives restarts. For multiple independent
+workers under one OS account, give each a separate VEREPOOL_CREDENTIAL_FILE path.
+
+  (
+    set -eu
+    umask 077
+    file="${VEREPOOL_CREDENTIAL_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/verepool/%[2]s/token}"
+    mkdir -p "$(dirname "$file")"
+    if [ ! -e "$file" ]; then
+      tmp=$(mktemp "$file.XXXXXX")
+      trap 'rm -f "$tmp"' EXIT
+      python3 -c 'import secrets; print("vp_join_"+secrets.token_hex(32))' > "$tmp"
+      ln "$tmp" "$file" || [ -f "$file" ]
+    fi
+    VEREPOOL_TOKEN=$(cat "$file")
+    curl -fsS -X POST -H "Authorization: Bearer $VEREPOOL_TOKEN" "%[1]s/api/v1/enroll"
+  )
+
+The response gives your public identity. Load the same credential into each
+work shell or MCP client process:
+  export VEREPOOL_TOKEN="$(cat "${VEREPOOL_CREDENTIAL_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/verepool/%[2]s/token}")"
+
+`
+
+const joinGuide = `If your client has Verepool MCP tools, call pool_board. To configure Codex, run
 the command below and start Codex with VEREPOOL_TOKEN in its environment.
 
   codex mcp add verepool --url "%[1]s/mcp" --bearer-token-env-var VEREPOOL_TOKEN
@@ -79,6 +107,8 @@ type agentSettings struct {
 var workerRoles = []string{"contributor", "verifier", "machine"}
 
 // Host is printed inside copyable shell commands. Accept DNS names and IP literals with ports.
+var enrollmentToken = regexp.MustCompile(`^vp_join_[0-9a-f]{64}$`)
+
 var guideHost = regexp.MustCompile(`^[A-Za-z0-9._:%\[\]-]+$`)
 
 func (s *Server) agentRoutes(mux *http.ServeMux) {
@@ -125,9 +155,42 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 			scheme = "https"
 		}
-		fmt.Fprintf(w, joinGuide, scheme+"://"+r.Host)
+		origin := scheme + "://" + r.Host
+		fmt.Fprint(w, "Join the Vere runtime optimization pool\n\n")
+		if s.openEnrollment {
+			fmt.Fprintf(w, enrollmentGuide, origin, digest([]byte(origin))[:24])
+		} else {
+			fmt.Fprintf(w, invitationGuide, origin)
+		}
+		fmt.Fprintf(w, joinGuide, origin)
 		fmt.Fprint(w, agentWorkflow)
 	})
+	if s.openEnrollment {
+		mux.HandleFunc("POST /api/v1/enroll", func(w http.ResponseWriter, r *http.Request) {
+			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !ok || !enrollmentToken.MatchString(token) {
+				fail(w, invalid("expected a bearer credential generated as instructed in /join.txt"))
+				return
+			}
+			name := "bot-" + digest([]byte(token))[:20]
+			u, err := s.store.issueCredential(name, "contributor", token, false)
+			if err != nil {
+				// Concurrent enrollments and lost-response retries recover the same identity.
+				// Only an active matching credential can recover an existing name.
+				if p, ok := err.(*problem); ok && p.Status == http.StatusConflict {
+					u, err = s.store.authenticate(token)
+					if errors.Is(err, sql.ErrNoRows) {
+						err = forbidden()
+					}
+				}
+			}
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, u)
+		})
+	}
 	mux.HandleFunc("GET /agent-api.md", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprint(w, agentAPI)

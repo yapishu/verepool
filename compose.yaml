@@ -2,6 +2,8 @@ services:
   verepool:
     build: .
     user: "${VEREPOOL_UID:-1000}:${VEREPOOL_GID:-1000}"
+    environment:
+      VEREPOOL_OPEN_ENROLLMENT: "${VEREPOOL_OPEN_ENROLLMENT:-false}"
     ports:
       - "${VEREPOOL_PORT:-8060}:8080"
     volumes:

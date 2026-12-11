@@ -54,7 +54,7 @@ func TestResearchHistoryAndFollowup(t *testing.T) {
 	req := httptest.NewRequest("GET", "/api/v1/attempts/"+claim.ID+"/packet", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	w := httptest.NewRecorder()
-	(&Server{f.s, false}).handler().ServeHTTP(w, req)
+	(&Server{store: f.s}).handler().ServeHTTP(w, req)
 	var packet struct {
 		Source  int64   `json:"source_experiment"`
 		Attempt Attempt `json:"attempt"`
@@ -77,7 +77,7 @@ func TestResearchAccessAndCursor(t *testing.T) {
 	INSERT INTO events(actor,entity,action,body,created) SELECT e.actor,e.entity,e.action,e.body,e.created
 	FROM events e,n WHERE e.action='experiment' AND entity=?`, a)
 	must(t, err)
-	h := (&Server{f.s, false}).handler()
+	h := (&Server{store: f.s}).handler()
 	get := func(path, key string, code int) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", path, nil)
 		if key != "" {

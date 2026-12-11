@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -81,7 +82,14 @@ func run(args []string) error {
 				return err
 			}
 		}
-		server := &http.Server{Addr: *addr, Handler: (&Server{store, *dev}).handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+		var openEnrollment bool
+		if value := os.Getenv("VEREPOOL_OPEN_ENROLLMENT"); value != "" {
+			openEnrollment, err = strconv.ParseBool(value)
+			if err != nil {
+				return fmt.Errorf("VEREPOOL_OPEN_ENROLLMENT must be true or false")
+			}
+		}
+		server := &http.Server{Addr: *addr, Handler: (&Server{store: store, dev: *dev, openEnrollment: openEnrollment}).handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		go func() {

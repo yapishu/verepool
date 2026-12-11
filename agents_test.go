@@ -23,7 +23,7 @@ func (b testBearer) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func TestAgentHandoff(t *testing.T) {
 	f := setup(t)
-	server := httptest.NewServer((&Server{store: f.s}).handler())
+	server := httptest.NewServer((&Server{store: f.s, openEnrollment: true}).handler())
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
@@ -78,7 +78,18 @@ func TestAgentHandoff(t *testing.T) {
 			t.Errorf("missing public instructions at %s", path)
 		}
 	}
-	worker, token := issue("test bench agent", "contributor")
+	token := id("vp_join_") + id("")
+	enrollment, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/api/v1/enroll", nil)
+	must(t, err)
+	enrollment.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(enrollment)
+	must(t, err)
+	var worker User
+	must(t, json.NewDecoder(resp.Body).Decode(&worker))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || worker.Role != "contributor" {
+		t.Fatal("self-enrollment failed")
+	}
 	sess := connect(token)
 	defer sess.Close()
 	_, verifierToken := issue("test verifier", "verifier")
@@ -210,5 +221,57 @@ func TestJoinGuideUsesRequestOrigin(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPublicEnrollmentBoundaries(t *testing.T) {
+	f := setup(t)
+	open := (&Server{store: f.s, openEnrollment: true}).handler()
+	closed := (&Server{store: f.s}).handler()
+	token := id("vp_join_") + id("")
+	post := func(h http.Handler, token string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/enroll", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	if post(closed, token).Code != 404 || post(open, "guess").Code != 422 {
+		t.Fatal("closed enrollment or token format not enforced")
+	}
+	var ids [2]User
+	done := make(chan *httptest.ResponseRecorder, 2)
+	for range ids {
+		go func() { done <- post(open, token) }()
+	}
+	for i := range ids {
+		w := <-done
+		if w.Code != 200 || strings.Contains(w.Body.String(), token) {
+			t.Fatal("unexpected enrollment response", w.Code)
+		}
+		must(t, json.Unmarshal(w.Body.Bytes(), &ids[i]))
+	}
+	if ids[0] != ids[1] || ids[0].Role != "contributor" {
+		t.Fatal("repeated join did not reuse contributor identity")
+	}
+	var count int
+	must(t, f.s.db.QueryRow("SELECT count(*) FROM credentials WHERE user_id=?", ids[0].ID).Scan(&count))
+	if count != 1 {
+		t.Fatal("duplicate credentials")
+	}
+	_, err := f.s.db.Exec("UPDATE credentials SET revoked=1 WHERE user_id=?", ids[0].ID)
+	must(t, err)
+	if post(open, token).Code != 403 {
+		t.Fatal("revoked key was reactivated")
+	}
+	for _, tc := range []struct {
+		h       http.Handler
+		enabled bool
+	}{{open, true}, {closed, false}} {
+		w := httptest.NewRecorder()
+		tc.h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://pool.example/join.txt", nil))
+		if strings.Contains(w.Body.String(), "https://pool.example/api/v1/enroll") != tc.enabled {
+			t.Fatal("guide disagrees with enrollment setting")
+		}
 	}
 }
