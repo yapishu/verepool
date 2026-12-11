@@ -78,22 +78,45 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/metrics", s.metricsHandler)
 	mux.HandleFunc("GET /api/v1/metrics/series", s.metricsHandler)
 	assets, _ := fs.Sub(webFiles, "web")
-	tmpl := template.Must(template.ParseFS(webFiles, "web/index.html", "web/overview.html"))
+	tmpl := template.Must(template.ParseFS(webFiles, "web/index.html", "web/overview.html", "web/contributor.html", "web/public-task.html"))
+	mux.HandleFunc("GET /contributors/{id}", s.contributorHandler(tmpl))
+	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		var task publicTask
+		now := s.store.now().Unix()
+		err := s.store.db.QueryRowContext(r.Context(), `SELECT t.id,t.title,
+		  CASE WHEN t.state='working' AND a.lease_until<=? THEN 'ready' ELSE coalesce(a.stage,t.state) END,
+		  CASE WHEN t.state='working' AND a.lease_until<=? THEN '' ELSE coalesce(u.id,'') END,coalesce(u.name,'')
+		  FROM tasks t LEFT JOIN attempts a ON a.task_id=t.id AND a.stage NOT IN ('done','interrupted')
+		  LEFT JOIN users u ON u.id=a.owner WHERE t.id=?`, now, now, id).Scan(&task.ID, &task.Title, &task.Stage, &task.ContributorID, &task.Contributor)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if _, err = s.user(r); err == nil {
+			http.Redirect(w, r, "/#task/"+task.ID, http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if err := tmpl.ExecuteTemplate(w, "public-task.html", task); err != nil {
+			log.Print(err)
+		}
+	})
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(assets))))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		progress, err := s.store.overview(r.Context())
+		progress, err := s.store.overview(r.Context(), rankBy(r.URL.Query().Get("sort"), r.URL.Query().Get("dir")))
 		if err != nil {
 			fail(w, err)
 			return
 		}
 		_, authErr := s.user(r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "OpenEnrollment": s.openEnrollment, "Progress": progress}); err != nil {
+		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "OpenEnrollment": s.openEnrollment, "Progress": progress, "ReportTemplate": reportTemplate}); err != nil {
 			log.Print(err)
 		}
 	})
 	mux.HandleFunc("GET /overview", func(w http.ResponseWriter, r *http.Request) {
-		progress, err := s.store.overview(r.Context())
+		progress, err := s.store.overview(r.Context(), rankBy(r.URL.Query().Get("sort"), r.URL.Query().Get("dir")))
 		if err != nil {
 			fail(w, err)
 			return

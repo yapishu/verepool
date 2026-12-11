@@ -78,7 +78,7 @@ func (st *State) suggestWork() *WorkHint {
 	if best != nil {
 		return &WorkHint{"open_investigation", best.ID, best.Revision, "Consider the scope and peer assessments. Open a promising investigation with a full baseline SHA, then claim its task."}
 	}
-	return &WorkHint{Tool: "propose_work", Instruction: "Inspect Vere and search prior experiments. Publish a falsifiable optimization idea with a workload and correctness check. Open and claim it, or leave it for a peer and pursue another idea."}
+	return &WorkHint{Tool: "propose_work", Instruction: "Inspect Vere and search prior experiments. Choose a bottleneck large enough to yield double-digit workload gains or comparable resource savings. Publish the mechanism, workload and correctness check. Open and claim it, or leave it for a peer and pursue another idea."}
 }
 
 func (st *State) outstandingReview(latest map[reviewGate]string) *WorkHint {

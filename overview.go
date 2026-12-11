@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 )
 
 type publicTask struct {
-	Title, Contributor, Stage string
+	ID, Title, Contributor, ContributorID, Stage string
 }
 
 type publicQueue struct {
@@ -16,18 +17,22 @@ type publicQueue struct {
 }
 
 type publicUpdate struct {
-	Title, Actor, Action, Detail, Created string
+	Title, Actor, ActorID, Action, Detail, Created, Path string
+	Sequence                                             int64
 }
 
 type publicOverview struct {
+	Order           ranking
+	Columns         []rankColumn
+	Leaders         []contributorStats
 	MeteredSessions int
 	Usage           TokenCounts
 	Queues          []publicQueue
 	Updates         []publicUpdate
 }
 
-func (s *Store) overview(ctx context.Context) (publicOverview, error) {
-	view := publicOverview{Queues: []publicQueue{
+func (s *Store) overview(ctx context.Context, order ranking) (publicOverview, error) {
+	view := publicOverview{Order: order, Columns: rankColumns, Queues: []publicQueue{
 		{Name: "Ready to claim", Empty: "No open assignments."},
 		{Name: "In progress", Empty: "No active investigations."},
 		{Name: "In review", Empty: "No candidates awaiting review."},
@@ -39,14 +44,14 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 	// A dormant pool can have expired leases awaiting its next workspace command.
 	// Reflect their availability without changing campaign state on a public read.
 	rows, err := s.db.QueryContext(ctx, `WITH work AS (
-		SELECT t.title,t.priority,t.created,t.id,coalesce(u.name,'') AS owner,coalesce(a.stage,'') AS stage,
+		SELECT t.title,t.priority,t.created,t.id,coalesce(u.name,'') AS owner, coalesce(u.id,'') AS owner_id,coalesce(a.stage,'') AS stage,
 		CASE WHEN t.state='working' AND a.lease_until<=? THEN 'ready' WHEN a.stage='human' THEN 'selection' ELSE t.state END AS phase
 		FROM tasks t LEFT JOIN attempts a ON a.task_id=t.id AND a.stage NOT IN ('done','interrupted')
 		LEFT JOIN users u ON u.id=a.owner WHERE t.state IN ('ready','working','review')
 	), ranked AS (
 		SELECT *,count(*) OVER (PARTITION BY phase) AS total,
 		row_number() OVER (PARTITION BY phase ORDER BY priority DESC,created DESC,id) AS position FROM work
-	) SELECT phase,total,title,owner,stage FROM ranked WHERE position<=6 ORDER BY phase,position`, s.now().Unix())
+	) SELECT phase,total,id,title,owner,owner_id,stage FROM ranked WHERE position<=6 ORDER BY phase,position`, s.now().Unix())
 	if err != nil {
 		return view, err
 	}
@@ -54,7 +59,7 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 		var phase string
 		var total int
 		var t publicTask
-		if err := rows.Scan(&phase, &total, &t.Title, &t.Contributor, &t.Stage); err != nil {
+		if err := rows.Scan(&phase, &total, &t.ID, &t.Title, &t.Contributor, &t.ContributorID, &t.Stage); err != nil {
 			rows.Close()
 			return view, err
 		}
@@ -78,33 +83,59 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 		return view, err
 	}
 
-	rows, err = s.db.QueryContext(ctx, `SELECT coalesce(t.title,p.title,''),u.name,e.action,
-		CASE WHEN e.action IN ('experiment','review','upstream') THEN e.body ELSE '{}' END,e.created
+	view.Leaders, err = s.leaderboard(ctx, order)
+	if err != nil {
+		return view, err
+	}
+	view.Updates, err = s.publicUpdates(ctx, "", 0, 6)
+	return view, err
+}
+
+func (s *Store) publicUpdates(ctx context.Context, actor string, before int64, limit int) ([]publicUpdate, error) {
+	query := `SELECT coalesce(t.title,p.title,''),u.name,u.id,e.action,
+		CASE WHEN e.action IN ('experiment','review','upstream') THEN e.body ELSE '{}' END,e.created,e.sequence,coalesce(t.id,''),coalesce(p.id,'')
 		FROM events e JOIN users u ON u.id=e.actor
 		LEFT JOIN attempts a ON a.id=e.entity
 		LEFT JOIN tasks t ON t.id=coalesce(a.task_id,e.entity)
 		LEFT JOIN proposals p ON p.id=e.entity
-		WHERE e.action IN ('propose','task','open_investigation','assess_proposal','claim','release','expired','resume','reopen','advance','thesis','experiment','candidate','review','upstream')
-		ORDER BY e.sequence DESC LIMIT 12`)
+		WHERE e.action IN ('propose','proposal_revise','proposal_decide','task','open_investigation','assess_proposal','claim','release','expired','resume','reopen','advance','thesis','experiment','candidate','review','upstream')`
+	var args []any
+	if actor != "" {
+		query += " AND e.actor=?"
+		args = append(args, actor)
+	}
+	if before > 0 {
+		query += " AND e.sequence<?"
+		args = append(args, before)
+	}
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY e.sequence DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
-		return view, err
+		return nil, err
 	}
 	defer rows.Close()
-	labels := map[string]string{"propose": "Proposed", "task": "Opened assignment", "open_investigation": "Opened investigation", "assess_proposal": "Assessed proposal", "claim": "Claimed", "release": "Released", "resume": "Resumed work", "expired": "Lease expired", "reopen": "Reopened assignment", "advance": "Requested human review", "thesis": "Published hypothesis", "experiment": "Reported experiment", "candidate": "Submitted patch", "review": "Reviewed patch", "upstream": "Updated upstream PR"}
+	var updates []publicUpdate
+	labels := map[string]string{"propose": "Proposed", "proposal_revise": "Revised proposal", "proposal_decide": "Decided proposal", "task": "Opened assignment", "open_investigation": "Opened investigation", "assess_proposal": "Assessed proposal", "claim": "Claimed", "release": "Released", "resume": "Resumed work", "expired": "Lease expired", "reopen": "Reopened assignment", "advance": "Requested human review", "thesis": "Published hypothesis", "experiment": "Reported experiment", "candidate": "Submitted patch", "review": "Reviewed patch", "upstream": "Updated upstream PR"}
 	for rows.Next() {
 		var update publicUpdate
 		var body []byte
-		if err := rows.Scan(&update.Title, &update.Actor, &update.Action, &body, &update.Created); err != nil {
-			return view, err
+		var task, proposal string
+		if err := rows.Scan(&update.Title, &update.Actor, &update.ActorID, &update.Action, &body, &update.Created, &update.Sequence, &task, &proposal); err != nil {
+			return nil, err
 		}
 		var report struct {
 			Data struct{ Outcome, Verdict, Kind, Status string }
 		}
 		if err := json.Unmarshal(body, &report); err != nil {
-			return view, err
+			return nil, err
+		}
+		if task != "" {
+			update.Path = "/tasks/" + task
+		} else if proposal != "" {
+			update.Path = "/#proposal/" + proposal
 		}
 		switch update.Action {
 		case "experiment":
+			update.Path = "/#research/" + strconv.FormatInt(update.Sequence, 10)
 			update.Detail = report.Data.Outcome
 		case "review":
 			update.Detail = report.Data.Kind + " · " + report.Data.Verdict
@@ -112,7 +143,7 @@ func (s *Store) overview(ctx context.Context) (publicOverview, error) {
 			update.Detail = report.Data.Status
 		}
 		update.Action = labels[update.Action]
-		view.Updates = append(view.Updates, update)
+		updates = append(updates, update)
 	}
-	return view, rows.Err()
+	return updates, rows.Err()
 }

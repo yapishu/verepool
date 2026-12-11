@@ -15,6 +15,7 @@ type Publication struct {
 	Task       string     `json:"task"`
 	Title      string     `json:"title"`
 	Attempt    string     `json:"attempt"`
+	AuthorID   string     `json:"author_id"`
 	Author     string     `json:"author"`
 	Created    string     `json:"created"`
 	Thesis     Thesis     `json:"thesis"`
@@ -28,7 +29,7 @@ type researchPage struct {
 
 func (s *Store) research(ctx context.Context, id, before int64, query, outcome string) (researchPage, error) {
 	page := researchPage{Results: []Publication{}}
-	stmt := `SELECT e.sequence,t.id,t.title,e.entity,u.name,e.created,
+	stmt := `SELECT e.sequence,t.id,t.title,e.entity,u.id,u.name,e.created,
 	json_extract(h.body,'$.data'),json_extract(e.body,'$.data')
 	FROM events e JOIN attempts a ON a.id=e.entity JOIN tasks t ON t.id=a.task_id
 	JOIN users u ON u.id=e.actor JOIN events h ON h.sequence=(
@@ -53,7 +54,7 @@ func (s *Store) research(ctx context.Context, id, before int64, query, outcome s
 	for rows.Next() {
 		var p Publication
 		var thesis, experiment []byte
-		if err := rows.Scan(&p.ID, &p.Task, &p.Title, &p.Attempt, &p.Author, &p.Created, &thesis, &experiment); err != nil {
+		if err := rows.Scan(&p.ID, &p.Task, &p.Title, &p.Attempt, &p.AuthorID, &p.Author, &p.Created, &thesis, &experiment); err != nil {
 			return page, err
 		}
 		if err := json.Unmarshal(thesis, &p.Thesis); err != nil {

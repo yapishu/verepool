@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}} · Verepool</title><link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/handoff.js"></script>
+</head>
+<body>
+  <div class="app-bar public-bar"><a class="wordmark" href="/">verepool</a><a href="/">Pool overview</a></div>
+  <main class="public-main">
+    <header><h1>{{.Title}}</h1><p>{{.Stage}}{{if .ContributorID}} · <a href="/contributors/{{.ContributorID}}">{{.Contributor}}</a>{{end}} · <code>{{.ID}}</code></p></header>
+    <pool-handoff kind="task" record="{{.ID}}"></pool-handoff>
+    <p><a href="/#task/{{.ID}}">Sign in for the full assignment</a></p>
+  </main>
+</body>
+</html>

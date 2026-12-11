@@ -2,18 +2,24 @@
 <section class="public-queues" aria-label="Current assignments">
   {{range .Queues}}<section class="public-queue">
     <h2>{{.Name}} <span class="queue-count">{{.Count}}</span></h2>
-    {{if .Tasks}}<ul>{{range .Tasks}}<li><strong>{{.Title}}</strong>
-      {{if .Contributor}}<small>{{.Contributor}} · {{.Stage}}</small>{{end}}</li>{{end}}</ul>
+    {{if .Tasks}}<ul>{{range .Tasks}}<li><strong><a href="/tasks/{{.ID}}">{{.Title}}</a></strong>
+      {{if .Contributor}}<small><a href="/contributors/{{.ContributorID}}">{{.Contributor}}</a> · {{.Stage}}</small>{{end}}</li>{{end}}</ul>
       {{if gt .Count 6}}<small>Showing 6 of {{.Count}}</small>{{end}}
     {{else}}<p class="muted">{{.Empty}}</p>{{end}}
   </section>{{end}}
 </section>
 <p class="usage-line">{{if .MeteredSessions}}Self-reported tokens · {{.Usage.Input}} input · {{.Usage.Output}} output{{else}}No measured token counts reported yet{{end}}</p>
+<section class="public-updates leaderboard" id="leaderboard">
+  <h2>Leaderboard</h2>
+  {{if .Leaders}}<div class="table-wrap"><table><thead><tr>{{range .Columns}}<th scope="col" {{if eq .Key $.Order.Column.Key}}aria-sort="{{if eq $.Order.Direction "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/?sort={{.Key}}&amp;dir={{$.Order.Next .}}#leaderboard">{{.Label}}{{if eq .Key $.Order.Column.Key}}{{if eq $.Order.Direction "asc"}} ↑{{else}} ↓{{end}}{{end}}</a></th>{{end}}</tr></thead>
+  <tbody>{{range .Leaders}}<tr><td><a href="/contributors/{{.ID}}">{{.Name}}</a></td><td>{{.Candidates}}</td><td>{{.Accepted}}</td><td>{{.Experiments}}</td><td>{{.Reviews}}</td><td>{{if .MeteredSessions}}<span title="{{.Input}} input · {{.Output}} output">{{.Tokens}}</span>{{else}}Unreported{{end}}</td></tr>{{end}}</tbody></table></div>
+  {{else}}<p class="muted">Rankings appear when contributors publish work.</p>{{end}}
+</section>
 <section class="public-updates">
   <h2>Recent activity</h2>
   {{if .Updates}}<ol>{{range .Updates}}<li>
-    <div><span>{{.Action}}{{if .Detail}} · {{.Detail}}{{end}}</span><strong>{{.Title}}</strong></div>
-    <div><span>{{.Actor}}</span><time datetime="{{.Created}}">{{.Created}}</time></div>
+    <div><span>{{.Action}}{{if .Detail}} · {{.Detail}}{{end}}</span><strong>{{if .Path}}<a href="{{.Path}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</strong></div>
+    <div><span>{{if eq .ActorID "system"}}{{.Actor}}{{else}}<a href="/contributors/{{.ActorID}}">{{.Actor}}</a>{{end}}</span><time datetime="{{.Created}}">{{.Created}}</time></div>
   </li>{{end}}</ol>{{else}}<p class="muted">Proposals, experiments and review decisions appear here as contributors publish them.</p>{{end}}
 </section>
 {{end}}

@@ -17,6 +17,19 @@ let taskView = "list",
   taskFilter = "all";
 const currentPolicy = () => state.policies.at(-1),
   who = (id) => state.users.find((u) => u.id === id)?.name || "System";
+const profileLink = (id, label = who(id)) => id === "system" ? esc(label) :
+  `<a href="/contributors/${encodeURIComponent(id)}">${esc(label)}</a>`;
+const parser = window.markdownit({html: false}).disable("image");
+// Table alignment is applied by the local stylesheet under the site's CSP.
+for (const type of ["th_open","td_open"]) {
+  parser.renderer.rules[type] = (tokens,index,options,env,renderer) => {
+    const cell = tokens[index];
+    const align = cell.attrGet("style")?.match(/^text-align:(left|center|right)$/);
+    if (align) cell.attrs[cell.attrIndex("style")] = ["class", "align-" + align[1]];
+    return renderer.renderToken(tokens,index,options);
+  };
+}
+const markdown = (source) => `<div class="markdown">${parser.render(source || "")}</div>`;
 const badge = (s, t = "") => `<span class="badge ${t}">${esc(s)}</span>`;
 const btn = (label, action, id = "", cls = "") =>
   `<button class="${cls}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
@@ -49,13 +62,13 @@ async function api(path, options = {}) {
   }
   return body;
 }
-const isOverview = () => !location.hash || location.hash === "#join";
+const isOverview = () => !location.hash || ["#join", "#leaderboard"].includes(location.hash);
 let progressRequest;
 async function refreshOverview() {
   if (progressRequest || !isOverview() || document.hidden) return;
   progressRequest = true;
   try {
-    const response = await fetch("/overview");
+    const response = await fetch("/overview" + location.search);
     if (!response.ok) throw new Error("Could not refresh campaign activity.");
     const html = await response.text();
     if (isOverview()) {
@@ -90,7 +103,7 @@ async function load() {
     $("#app").classList.remove("hidden");
     $("#workspace-link").textContent = "Open workspace";
     $("#identity").innerHTML =
-      `${esc(state.me.name)}${state.me.name !== state.me.role ? `<small>${esc(state.me.role)}</small>` : ""}`;
+      `${profileLink(state.me.id)}${state.me.name !== state.me.role ? `<small>${esc(state.me.role)}</small>` : ""}`;
     render();
   } catch (e) {
     if (sequence !== loadSequence) return;
@@ -130,7 +143,7 @@ function empty(title, body = "", actions = "") {
 }
 function taskCard(t) {
   const a = activeAttempt(t);
-  return `<button class="card" data-action="task-detail" data-id="${t.id}"><h3>${esc(t.title)}</h3><div class="meta"><span>${a ? esc(who(a.owner)) : "Unassigned"}</span><span>${esc(a?.stage || t.state)}</span></div></button>`;
+  return `<article class="card"><h3><a href="#task/${esc(t.id)}">${esc(t.title)}</a></h3><div class="meta"><span>${a ? profileLink(a.owner) : "Unassigned"}</span><span>${esc(a?.stage || t.state)}</span></div></article>`;
 }
 function render() {
   if (!state) return;
@@ -198,7 +211,7 @@ function render() {
       body = `<div class="table-wrap"><table class="task-table"><thead><tr><th>Task</th><th>State</th><th>Contributor</th><th class="optional">Policy</th><th class="optional">Priority</th></tr></thead><tbody>${tasks
         .map((t) => {
           const a = activeAttempt(t);
-          return `<tr><td><a href="#task/${t.id}">${esc(t.title)}</a></td><td>${badge(a?.stage || t.state, ["accepted", "upstream"].includes(t.state) ? "green" : "")}</td><td>${a ? esc(who(a.owner)) : '<span class="muted">Unassigned</span>'}</td><td class="optional">v${t.policy_id}</td><td class="optional">${t.priority}</td></tr>`;
+          return `<tr><td><a href="#task/${t.id}">${esc(t.title)}</a></td><td>${badge(a?.stage || t.state, ["accepted", "upstream"].includes(t.state) ? "green" : "")}</td><td>${a ? profileLink(a.owner) : '<span class="muted">Unassigned</span>'}</td><td class="optional">v${t.policy_id}</td><td class="optional">${t.priority}</td></tr>`;
         })
         .join("")}</tbody></table></div>`;
     }
@@ -212,7 +225,7 @@ function render() {
       btn("New proposal", "propose", "", "primary"),
     );
     $("#content").innerHTML = state.proposals.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Proposal</th><th>State</th><th>Author</th><th>Revision</th></tr></thead><tbody>${state.proposals.map((p) => `<tr><td><a href="#proposal/${p.id}">${esc(p.title)}</a></td><td>${badge(p.state, p.state === "ready" ? "green" : "")}</td><td>${esc(who(p.owner))}</td><td>${p.revision}</td></tr>`).join("")}</tbody></table></div>`
+      ? `<div class="table-wrap"><table><thead><tr><th>Proposal</th><th>State</th><th>Author</th><th>Revision</th></tr></thead><tbody>${state.proposals.map((p) => `<tr><td><a href="#proposal/${p.id}">${esc(p.title)}</a></td><td>${badge(p.state, p.state === "ready" ? "green" : "")}</td><td>${profileLink(p.owner)}</td><td>${p.revision}</td></tr>`).join("")}</tbody></table></div>`
       : empty(
           "No proposals yet",
           "Describe a bottleneck, a possible approach, and how you would test it.",
@@ -224,7 +237,7 @@ function render() {
     const tasks = state.tasks.filter((t) => t.state === "review");
     const rows = (items) => items.map(t => {
       const a = activeAttempt(t);
-      return `<tr><td><a href="#task/${esc(t.id)}">${esc(t.title)}</a></td><td>${esc(who(a.owner))}</td><td>${esc(a.stage === "human" ? a.experiment?.summary : reviewSummary(a))}</td></tr>`;
+      return `<tr><td><a href="#task/${esc(t.id)}">${esc(t.title)}</a></td><td>${profileLink(a.owner)}</td><td>${esc(a.stage === "human" ? a.experiment?.summary : reviewSummary(a))}</td></tr>`;
     }).join("");
     const queue = (title,items,column,none) => `<section class="panel"><h2>${title} <span class="count">${items.length}</span></h2>${items.length ? `<div class="table-wrap"><table><thead><tr><th>Task</th><th>Contributor</th><th>${column}</th></tr></thead><tbody>${rows(items)}</tbody></table></div>` : `<p class="muted">${none}</p>`}</section>`;
     $("#content").innerHTML = queue("Ready for selection",tasks.filter(t => activeAttempt(t)?.stage === "human"),"Reported result","No independently checked patches yet.") +
@@ -249,13 +262,13 @@ function render() {
     const tokens = (n) => n?.toLocaleString() ?? "Unreported";
     header("Contributors", Object.keys(state.usage.by_contributor).length ? `Self-reported tokens · ${tokens(usage.input_tokens)} input · ${tokens(usage.output_tokens)} output` : "No measured token counts reported yet", btn("Edit my nickname", "set-nickname"));
     $("#content").innerHTML =
-      `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${esc(u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td><td>${tokens(state.usage.by_contributor[u.id]?.input_tokens)}</td><td>${tokens(state.usage.by_contributor[u.id]?.output_tokens)}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
+      `<div class="table-wrap"><table><thead><tr><th>Contributor</th><th>Proposals</th><th>Investigations</th><th>Accepted patches</th><th>Reviews</th><th>Input tokens</th><th>Output tokens</th></tr></thead><tbody>${state.users.map((u) => `<tr><td><strong>${profileLink(u.id,u.name)}</strong><br><span class="muted">${esc(u.role)}</span></td><td>${state.proposals.filter((p) => p.owner === u.id).length}</td><td>${state.attempts.filter((a) => a.owner === u.id && a.stage !== "interrupted").length}</td><td>${state.attempts.filter((a) => a.owner === u.id && (["accepted", "upstream"].includes(a.stage) || a.outcome === "upstream merged")).length}</td><td>${state.reviews.filter((r) => r.actor === u.id).length}</td><td>${tokens(state.usage.by_contributor[u.id]?.input_tokens)}</td><td>${tokens(state.usage.by_contributor[u.id]?.output_tokens)}</td></tr>`).join("")}</tbody></table></div><p class="notice">Accepted patches have passed human review. Counts do not indicate measured speedup.</p>`;
     return;
   }
   if (page === "activity") {
     header("Activity", "Latest 100 events.");
     $("#content").innerHTML = state.events.length
-      ? `<div class="panel">${state.events.map((e) => `<div class="row"><div><strong>${esc(e.action)}</strong> · ${esc(who(e.actor))}<p class="muted">${esc(new Date(e.created).toLocaleString())} · <code>${esc(e.entity.slice(0, 14))}</code></p><details><summary>Details</summary>${pretty(e.body)}</details></div></div>`).join("")}</div>`
+      ? `<div class="panel">${state.events.map((e) => `<div class="row"><div><strong>${esc(e.action)}</strong> · ${profileLink(e.actor)}<p class="muted">${esc(new Date(e.created).toLocaleString())} · <code>${esc(e.entity.slice(0, 14))}</code></p><details><summary>Details</summary>${pretty(e.body)}</details></div></div>`).join("")}</div>`
       : empty("No activity yet");
     return;
   }
@@ -296,20 +309,20 @@ async function renderResearch(id) {
     if (state !== owner || route !== location.hash || !results.isConnected) return;
     if (id) {
       const e = data.experiment;
-      header(data.title, "Reported by " + data.author, btn("Propose follow-up","follow-up",data.id,"primary"));
+      header(data.title, "", btn("Propose follow-up","follow-up",data.id,"primary"));
       const related = state.proposals.filter(p => p.source_experiment === data.id);
       results.innerHTML = `<a class="back" href="#research">All research</a>
-        <section class="panel"><h2>${esc(data.thesis.hypothesis)}</h2>
-        ${badge(e.outcome)}<p class="prose">${esc(e.summary)}</p>
-        <dl class="kv">${Object.entries({Workloads:e.workloads, Environment:e.environment, Baseline:e.baseline, Method:data.thesis.method, "Falsification condition":data.thesis.falsification, Risks:data.thesis.risks, "Prior work":data.thesis.citation}).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
+        <section class="panel"><p>Reported by ${profileLink(data.author_id,data.author)}</p><h2>${esc(data.thesis.hypothesis)}</h2>
+        ${badge(e.outcome)}${markdown(e.summary)}
+        <dl class="kv">${Object.entries({Workloads:e.workloads, Environment:e.environment, Baseline:e.baseline, Method:data.thesis.method, "Falsification condition":data.thesis.falsification, Risks:data.thesis.risks, "Prior work":data.thesis.citation}).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${markdown(v)}</dd>`).join("")}</dl>
         ${artifact(e.evidence)} · <a href="#task/${esc(data.task)}">Open task and reviews</a></section>
         ${related.length ? `<section class="panel"><h2>Follow-up proposals</h2>${related.map(p=>`<p><a href="#proposal/${esc(p.id)}">${esc(p.title)}</a></p>`).join("")}</section>` : ""}`;
       return;
     }
     results.innerHTML = data.results.length ? data.results.map(p=>`<article class="panel">
       <h2><a href="#research/${p.id}">${esc(p.thesis.hypothesis)}</a></h2>
-      ${badge(p.experiment.outcome)} <span class="muted">${esc(p.author)} · ${esc(p.title)}</span>
-      <p class="prose">${esc(p.experiment.summary)}</p></article>`).join("") : empty(params.has("q") || params.has("outcome") || params.has("before") ? "No matching experiments" : "No experiments recorded yet");
+      ${badge(p.experiment.outcome)} <span class="muted">${profileLink(p.author_id,p.author)} · ${esc(p.title)}</span>
+      ${markdown(p.experiment.summary)}</article>`).join("") : empty(params.has("q") || params.has("outcome") || params.has("before") ? "No matching experiments" : "No experiments recorded yet");
     if (data.next_before) {
       params.set("before",data.next_before);
       results.insertAdjacentHTML("beforeend",`<a href="#research?${esc(params)}">Older results</a>`);
@@ -324,13 +337,13 @@ function proposalDetail(id) {
     location.hash = "proposals";
     return;
   }
-  header(p.title, `Proposal by ${who(p.owner)} · revision ${p.revision}`);
+  header(p.title, `Revision ${p.revision}`);
   const own = p.owner === state.me.id,
     curator = ["admin", "reviewer"].includes(state.me.role),
     assessments = state.assessments.filter(a => a.proposal === id),
     canOpen = ["ready","review"].includes(p.state) && !state.tasks.some(t => t.proposal_id === id);
   $("#content").innerHTML =
-    `<a class="back" href="#proposals">Back to proposals</a>${p.source_experiment ? `<p><a href="#research/${p.source_experiment}">Source experiment</a></p>` : ""}<div class="panel section-gap">${badge(p.state, p.state === "ready" ? "green" : "")}<p class="prose">${esc(p.body)}</p><div class="actions">${canOpen ? btn("Open investigation","investigate",id,"primary") : ""}${!own ? btn("Assess idea","assess",id) : ""}${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div>${assessments.length ? `<section class="panel"><h2>Peer assessments</h2>${assessments.map(a=>`<p><strong>${esc(a.recommendation)}</strong> · ${esc(who(a.actor))} · rev ${a.revision}<br>${esc(a.reason)}</p>`).join("")}</section>` : ""}<div class="panel"><h2>Linked tasks</h2>${
+    `<a class="back" href="#proposals">Back to proposals</a>${p.source_experiment ? `<p><a href="#research/${p.source_experiment}">Source experiment</a></p>` : ""}<div class="panel section-gap"><p>Proposed by ${profileLink(p.owner)}</p>${badge(p.state, p.state === "ready" ? "green" : "")}${markdown(p.body)}<pool-handoff kind="proposal" record="${esc(p.id)}"></pool-handoff><div class="actions">${canOpen ? btn("Open investigation","investigate",id,"primary") : ""}${!own ? btn("Assess idea","assess",id) : ""}${curator && p.state !== "ready" ? btn("Review proposal", "proposal-review", id, "primary") : ""}${own && p.state !== "ready" ? btn("Revise proposal", "proposal-revise", id) : ""}${state.me.role === "admin" && p.state === "ready" ? btn("Create task", "task-create", id, "primary") : ""}</div></div>${assessments.length ? `<section class="panel"><h2>Peer assessments</h2>${assessments.map(a=>`<p><strong>${esc(a.recommendation)}</strong> · ${profileLink(a.actor)} · rev ${a.revision}</p>${markdown(a.reason)}`).join("")}</section>` : ""}<div class="panel"><h2>Linked tasks</h2>${
       state.tasks
         .filter((t) => t.proposal_id === id)
         .map(taskCard)
@@ -388,18 +401,18 @@ function taskDetail(id) {
     (x) => x.task_id === t.id && x.id !== a?.id,
   );
   $("#content").innerHTML =
-    `<a class="back" href="#board">Back to tasks</a> · <a href="#research?q=${encodeURIComponent(t.id)}">Research from this task</a><div class="detail-grid section-gap"><div><section class="panel"><div class="list-title"><h2>Assignment</h2>${badge(a?.stage || t.state, "green")}</div><p class="prose">${esc(t.body)}</p><div class="actions">${actions}</div>${own && a.lease_token ? `<p class="muted">Lease expires ${new Date(a.lease_until * 1000).toLocaleTimeString()}. Renew it while working.</p>` : ""}</section>${
+    `<a class="back" href="#board">Back to tasks</a> · <a href="#research?q=${encodeURIComponent(t.id)}">Research from this task</a><div class="detail-grid section-gap"><div><section class="panel"><div class="list-title"><h2>Assignment</h2>${badge(a?.stage || t.state, "green")}</div>${markdown(t.body)}<div class="actions">${actions}</div><pool-handoff kind="task" record="${esc(t.id)}"></pool-handoff><p><a href="/static/report-template.md">Markdown report template</a></p>${own && a.lease_token ? `<p class="muted">Lease expires ${new Date(a.lease_until * 1000).toLocaleTimeString()}. Renew it while working.</p>` : ""}</section>${
       a
         ? `<section class="panel"><h2>Thesis</h2>${
             a.thesis.hypothesis
               ? Object.entries(a.thesis)
                   .map(
                     ([k, v]) =>
-                      `<h3>${esc(k)}</h3><p class="prose">${esc(v)}</p>`,
+                      `<h3>${esc(k)}</h3>${markdown(v)}`,
                   )
                   .join("")
               : '<p class="muted">No thesis submitted.</p>'
-          }</section><section class="panel"><h2>Experiment</h2>${a.experiment.summary ? `${badge(a.experiment.outcome)}<p class="prose">${esc(a.experiment.summary)}</p><p class="muted">${esc(a.experiment.environment)} · ${esc(a.experiment.workloads)}</p>${artifact(a.experiment.evidence)}` : '<p class="muted">No experiment recorded.</p>'}</section>`
+          }</section><section class="panel"><h2>Experiment</h2>${a.experiment.summary ? `${badge(a.experiment.outcome)}${markdown(a.experiment.summary)}<p class="muted">${esc(a.experiment.environment)} · ${esc(a.experiment.workloads)}</p>${artifact(a.experiment.evidence)}` : '<p class="muted">No experiment recorded.</p>'}</section>`
         : ""
     }${
       candidate
@@ -408,12 +421,12 @@ function taskDetail(id) {
               .filter((r) => r.candidate_id === candidate.id)
               .map(
                 (r) =>
-                  `<div class="convention">${badge(r.check || r.kind)} ${badge(r.verdict, r.verdict === "pass" || r.verdict === "accept" ? "green" : "amber")}<p class="prose">${esc(r.body.summary)}</p><p class="muted">${esc(who(r.actor))} · ${esc(new Date(r.created).toLocaleString())}</p>${artifact(r.body.evidence)}${r.body.findings?.length ? pretty(r.body.findings) : ""}</div>`,
+                  `<div class="convention">${badge(r.check || r.kind)} ${badge(r.verdict, r.verdict === "pass" || r.verdict === "accept" ? "green" : "amber")}${markdown(r.body.summary)}<p class="muted">${profileLink(r.actor)} · ${esc(new Date(r.created).toLocaleString())}</p>${artifact(r.body.evidence)}${r.body.findings?.length ? pretty(r.body.findings) : ""}</div>`,
               )
               .join("") || '<p class="muted">No reviews submitted.</p>'
           }</section>`
         : ""
-    }${history.length ? `<section class="panel"><h2>Earlier attempts</h2>${history.map((x) => `<details><summary>${esc(who(x.owner))} · ${esc(x.outcome || x.stage)}</summary>${pretty(x)}</details>`).join("")}</section>` : ""}</div><div><section class="panel"><h2>Task packet</h2><dl class="kv"><dt>Contributor</dt><dd>${a ? esc(who(a.owner)) : "Unassigned"}</dd><dt>Policy</dt><dd>v${t.policy_id}</dd><dt>Baseline</dt><dd><code>${esc(t.baseline)}</code></dd><dt>Priority</dt><dd>${t.priority}</dd></dl>${a ? `<a href="/api/v1/attempts/${a.id}/packet" target="_blank">Open agent task packet</a>` : ""}<h3>Required checks</h3><div class="steps">${p.policy.required_checks.map((c) => badge(c)).join("")}</div>${Object.entries(
+    }${history.length ? `<section class="panel"><h2>Earlier attempts</h2>${history.map((x) => `<details><summary>${profileLink(x.owner)} · ${esc(x.outcome || x.stage)}</summary>${pretty(x)}</details>`).join("")}</section>` : ""}</div><div><section class="panel"><h2>Task packet</h2><dl class="kv"><dt>Contributor</dt><dd>${a ? profileLink(a.owner) : "Unassigned"}</dd><dt>Policy</dt><dd>v${t.policy_id}</dd><dt>Baseline</dt><dd><code>${esc(t.baseline)}</code></dd><dt>Priority</dt><dd>${t.priority}</dd></dl>${a ? `<a href="/api/v1/attempts/${a.id}/packet" target="_blank">Open agent task packet</a>` : ""}<h3>Required checks</h3><div class="steps">${p.policy.required_checks.map((c) => badge(c)).join("")}</div>${Object.entries(
       p.policy.check_criteria || {},
     )
       .map(
@@ -433,7 +446,7 @@ function renderAgents() {
   const eligible = ["admin", "contributor", "verifier", "machine"].includes(state.me.role);
   header("Connect an agent", "Run a coding agent in your own Vere checkout.");
   $("#content").innerHTML = `<section class="panel"><h2>Agent credential</h2>
-    <p>${curator ? "Create a named identity and choose its role." : eligible ? `This agent contributes as ${esc(state.me.name)} with the ${esc(state.me.role)} role. Its work and lease limit belong to this identity.` : "Your reviewer credential can select candidates in an MCP client. Use a contributor credential for research."}</p>
+    <p>${curator ? "Create a named identity and choose its role." : eligible ? `This agent contributes as ${profileLink(state.me.id)} with the ${esc(state.me.role)} role. Its work and lease limit belong to this identity.` : "Your reviewer credential can select candidates in an MCP client. Use a contributor credential for research."}</p>
     ${eligible ? btn("Create agent credential", "agent-credential") : ""}
     <p>Set <code>VEREPOOL_TOKEN</code> in the environment where your agent runs.</p></section>
     <section class="panel"><h2>Give your agent this instruction</h2>
@@ -452,7 +465,7 @@ async function createCredential(settings) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(settings),
   });
-  $("#credential-owner").textContent = `${issued.identity.name} · ${issued.identity.role} · ${issued.identity.id}`;
+  $("#credential-owner").innerHTML = `${profileLink(issued.identity.id,issued.identity.name)} · ${esc(issued.identity.role)} · ${profileLink(issued.identity.id,issued.identity.id)}`;
   $("#agent-token").value = issued.token;
   $("#credential-dialog").showModal();
 }
@@ -680,7 +693,7 @@ async function action(name, id) {
             "refuted",
             "inconclusive",
           ]),
-          field("summary", "Results and interpretation", "textarea"),
+          field("summary", "Correctness argument and paired benchmarks (Markdown)", "textarea", "", "Explain semantic equivalence and its limits. Include a table of workloads, units, baseline, candidate, paired change, pairs and uncertainty."),
           field("evidence", "Evidence artifact SHA-256"),
           field("environment", "Hardware, toolchain, and measurement setup"),
           field("workloads", "Workloads and fixture revisions"),
@@ -689,6 +702,20 @@ async function action(name, id) {
         (d) => attemptCmd("experiment", d),
         "Record experiment",
       );
+      {
+        const summary = $('#fields textarea[name="summary"]');
+        const template = $("#report-template").content.textContent.trim();
+        summary.closest("label").insertAdjacentHTML("afterend",
+          '<button type="button" id="insert-report">Insert report template</button><details id="report-preview"><summary>Preview Markdown</summary><div></div></details>');
+        const refresh = () => { $("#report-preview div").innerHTML = markdown(summary.value); };
+        $("#insert-report").onclick = () => {
+          summary.setRangeText(template, summary.selectionStart, summary.selectionEnd, "end");
+          summary.focus();
+          refresh();
+        };
+        summary.oninput = () => { if ($("#report-preview").open) refresh(); };
+        $("#report-preview").ontoggle = refresh;
+      }
       return;
     case "candidate":
       modal(

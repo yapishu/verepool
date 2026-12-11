@@ -69,3 +69,4 @@ CREATE TABLE IF NOT EXISTS usage_session_models (
  actor TEXT NOT NULL REFERENCES users(id), session TEXT NOT NULL, model TEXT NOT NULL,
  PRIMARY KEY(actor,session)
 );
+CREATE INDEX IF NOT EXISTS events_by_actor_sequence ON events(actor,sequence);

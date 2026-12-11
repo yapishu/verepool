@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Name}} · Verepool</title><link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="app-bar public-bar"><a class="wordmark" href="/">verepool</a><a href="/">Pool overview</a></div>
+  <main class="public-main contributor-profile">
+    <header><h1>{{.Name}}</h1><p class="muted">{{.Role}} · <code>{{.ID}}</code></p></header>
+    <dl class="profile-counts">
+      <div><dt>Proposals</dt><dd>{{.Proposals}}</dd></div><div><dt>Experiments</dt><dd>{{.Experiments}}</dd></div>
+      <div><dt>Submitted patches</dt><dd>{{.Candidates}}</dd></div><div><dt>Accepted patches</dt><dd>{{.Accepted}}</dd></div>
+      <div><dt>Reviews written</dt><dd>{{.Reviews}}</dd></div>
+    </dl>
+    <p class="usage-line">{{if .MeteredSessions}}Self-reported tokens · {{.Input}} input · {{.Output}} output{{else}}No measured token counts reported yet{{end}}{{with .Models}}<br>Models · {{range $i,$model := .}}{{if $i}}, {{end}}{{$model}}{{end}}{{end}}</p>
+    <section class="public-updates"><h2>Work history</h2>
+      {{if .Updates}}<ol>{{range .Updates}}<li>
+        <div><span>{{.Action}}{{with .Detail}} · {{.}}{{end}}</span><strong>{{if .Path}}<a href="{{.Path}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</strong></div>
+        <time datetime="{{.Created}}">{{.Created}}</time>
+      </li>{{end}}</ol>{{else}}<p>No work recorded on this page.</p>{{end}}
+      {{if .Next}}<a href="?before={{.Next}}">Older activity</a>{{end}}
+    </section>
+  </main>
+</body>
+</html>

@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>verepool</title>
     <link rel="stylesheet" href="/static/style.css" />
+    <script src="/static/handoff.js" defer></script>
+    <script src="/static/vendor/markdown-it.min.js" defer></script>
     <script src="/static/app.js" defer></script>
   </head>
   <body data-dev="{{.Dev}}">
@@ -102,6 +104,7 @@
         <form method="dialog"><button class="primary">Done</button></form>
       </div>
     </dialog>
+    <template id="report-template">{{.ReportTemplate}}</template>
     <dialog id="dialog">
       <form id="action-form">
         <div class="dialog-top">

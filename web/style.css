@@ -824,3 +824,21 @@ dialog::backdrop {
 .public-join h2 { margin-bottom: 7px; }
 .public-join .actions { font-size: .88rem; }
 .usage-line { margin: 8px 0; color: var(--muted); font-size: .85rem; }
+
+.contributor-profile header { overflow-wrap: anywhere; }
+.profile-counts { display: flex; flex-wrap: wrap; gap: 1rem 2rem; padding-block: 1rem; border-block: 1px solid var(--line); }
+.profile-counts dt { color: var(--muted); }
+.profile-counts dd { margin: 0; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.markdown { overflow-x: auto; overflow-wrap: anywhere; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown table { width: auto; margin-block: .75rem; font-variant-numeric: tabular-nums; }
+.markdown td, .markdown th { padding: .4rem .6rem; border: 1px solid var(--line); }
+
+.markdown .align-left { text-align: left; }
+.markdown .align-center { text-align: center; }
+.markdown .align-right { text-align: right; }
+.leaderboard td, .leaderboard th { padding-block: .3rem; }
+
+pool-handoff { display: block; margin: .85rem 0; max-width: 55rem; }
+pool-handoff textarea { width: 100%; margin: .3rem 0; }

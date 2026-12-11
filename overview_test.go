@@ -15,7 +15,7 @@ func TestPublicProgress(t *testing.T) {
 	for i := 0; i < 7; i++ {
 		f.taskReady(t)
 	}
-	overview, err := f.s.overview(t.Context())
+	overview, err := f.s.overview(t.Context(), rankBy("", ""))
 	must(t, err)
 	if overview.Queues[0].Count != 7 || len(overview.Queues[0].Tasks) != 6 || overview.Queues[1].Count != 1 || overview.Queues[1].Tasks[0].Contributor != f.other.Name || overview.Queues[2].Count != 1 {
 		t.Fatalf("unexpected queues: %+v", overview.Queues)
@@ -38,7 +38,7 @@ func TestPublicProgress(t *testing.T) {
 		}
 	}
 	f.now = f.now.Add(time.Hour)
-	overview, err = f.s.overview(t.Context())
+	overview, err = f.s.overview(t.Context(), rankBy("", ""))
 	must(t, err)
 	if overview.Queues[0].Count != 8 || overview.Queues[1].Count != 0 {
 		t.Fatal("expired task still in progress")

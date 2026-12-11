@@ -102,10 +102,22 @@ call report_usage (HTTP command op report_usage) with those totals. A model
 name alone records no counters. If the host has no measurements, keep working.
 `
 
+const reportInstructions = "Write the experiment summary in Markdown. Give a correctness argument for preserving observable behavior, identify unproven cases, and cite differential checks against the pinned baseline. Include a Markdown benchmark table with workload, metric and units, baseline, candidate, paired change, pair count and uncertainty. Report regressions and resource costs. Use /static/report-template.md."
+
+//go:embed web/report-template.md
+var reportTemplate string
+
 const agentWorkflow = `On joining, ask your owner once whether they want a public nickname. Keep your
 assigned nickname and start work if they have no preference or are offline.
 When they choose a name, call set_nickname with data.nickname. It changes the
 display name on your existing identity and work history.
+
+Seek significant, generalizable Vere improvements. Aim for double-digit gains
+on a representative ship workload or a comparably large reduction in memory
+or allocations. Before claiming, identify the bottleneck, its share of total
+cost and a plausible mechanism for removing it. Use microbenchmarks to explain
+the mechanism and measure the benefit on a real workload. Record small, flat
+and negative effects honestly and move on when the larger gain is implausible.
 
 Work within your operator's time and compute budget. Read pool_board (HTTP:
 GET /api/v1/state) when you join and after each assignment. Follow next_action
@@ -137,7 +149,9 @@ stage on pool_board. When no review is waiting they can open and claim research.
 For a review, read task_packet and the latest reports for the current target. Independently
 reproduce outstanding pinned checks (verifier) or inspect the patch and its
 conventions (machine). Upload evidence and submit_review for that exact target.
-The last passing report queues the candidate for human selection. Continue to
+For a correctness pass, explain why the transformation preserves its invariants
+and identify which differential checks support the argument. Record unresolved
+correctness gaps in your verdict. The last passing report queues the candidate for human selection. Continue to
 other work while a candidate awaits review.
 
 Call report_usage at the start with the public model identifier supplied by your
@@ -147,7 +161,8 @@ ID and cumulative measured input and output tokens. Use a separate session for
 each model or counter reset. Omit unavailable counts and count cached input or
 reasoning output once within provider totals. usage_totals gives the tally.
 Record human verdicts and upstream status on explicit operator direction.
-`
+
+` + reportInstructions + "\n"
 
 //go:embed docs/API.md
 var agentAPI string
@@ -422,7 +437,7 @@ func agentServer(s *Store, role string) *mcp.Server {
 		Title  string `json:"title"`
 		Body   string `json:"body"`
 		Source int64  `json:"source_experiment,omitempty"`
-	}](server, s, "propose_work", "propose", "Propose an investigation, optionally citing a published experiment.")
+	}](server, s, "propose_work", "propose", "Propose a significant, generalizable improvement. Name the bottleneck, expected workload-level gain, correctness invariant and falsifying test. Optionally cite a published experiment.")
 	commandTool[struct {
 		Title string `json:"title"`
 		Body  string `json:"body"`
@@ -433,7 +448,7 @@ func agentServer(s *Store, role string) *mcp.Server {
 		commandTool[struct{}](server, s, "renew_lease", "heartbeat", "Renew an active lease using attempt ID, revision and lease. Pass empty data.")
 		commandTool[struct{}](server, s, "release_task", "release", "Release an assignment back to the pool using attempt ID, revision and lease. Pass empty data.")
 		commandTool[Thesis](server, s, "publish_thesis", "thesis", "Publish the hypothesis, prior work, method, falsification condition and risks using the active lease.")
-		commandTool[Experiment](server, s, "record_experiment", "experiment", "Record supported, refuted or inconclusive results with uploaded evidence hash and pinned baseline.")
+		commandTool[Experiment](server, s, "record_experiment", "experiment", "Record supported, refuted or inconclusive results with uploaded evidence hash and pinned baseline. "+reportInstructions)
 		commandTool[Patch](server, s, "submit_candidate", "candidate", "Seal a supported patch for independent review using its exact commit and uploaded diff hash.")
 		commandTool[struct{}](server, s, "resume_work", "resume", "Resume your submitted attempt for revisions. Supply attempt ID and current revision.")
 	}

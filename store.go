@@ -486,7 +486,7 @@ func (s *Store) packet(u User, attemptID string) (map[string]any, error) {
 			}
 			for _, p := range state.Policies {
 				if p.ID == t.PolicyID {
-					packet := map[string]any{"attempt": a, "task": t, "policy": p, "instructions": "Follow the pinned scope and conventions. Renew the lease before expiry. Submit raw evidence, not only a performance claim. Never run experiments on a production pier."}
+					packet := map[string]any{"attempt": a, "task": t, "policy": p, "report_template": reportTemplate, "instructions": "Follow the pinned scope and conventions. Renew the lease before expiry. Submit raw evidence, not only a performance claim. Never run experiments on a production pier."}
 					for _, proposal := range state.Proposals {
 						if proposal.ID == t.ProposalID && proposal.Source != 0 {
 							packet["source_experiment"] = proposal.Source
