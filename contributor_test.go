@@ -65,6 +65,39 @@ func TestContributorHistoryAndLeaderboard(t *testing.T) {
 	}
 }
 
+func TestClaimedProposalsCreditAuthorOncePerIdea(t *testing.T) {
+	f := setup(t)
+	task := f.taskReady(t)
+	var proposal string
+	must(t, f.s.db.QueryRow("SELECT proposal_id FROM tasks WHERE id=?", task).Scan(&proposal))
+	related := cmd(t, f, f.admin, "task", "", 0, Assignment{Proposal: proposal, Title: "Another workload", Body: "Measure the same idea", Baseline: strings.Repeat("a", 40)}, "")
+	claim := cmd(t, f, f.other, "claim", task, 0, struct{}{}, "")
+	cmd(t, f, f.other, "release", claim.ID, claim.Revision, struct{}{}, claim.Lease)
+	cmd(t, f, f.verifier, "claim", task, 0, struct{}{}, "")
+	cmd(t, f, f.other, "claim", related.ID, 0, struct{}{}, "")
+	cmd(t, f, f.author, "claim", f.taskReady(t), 0, struct{}{}, "")
+	f.taskReady(t) // An open assignment alone earns no credit.
+	cmd(t, f, f.other, "propose", "", 0, map[string]string{"title": "Unclaimed idea", "body": "Open for investigation."}, "")
+
+	for _, tc := range []struct {
+		direction string
+		want      User
+		claimed   int
+	}{{"desc", f.author, 2}, {"asc", f.other, 0}} {
+		leaders, err := f.s.leaderboard(t.Context(), rankBy("claimed", tc.direction))
+		must(t, err)
+		if len(leaders) != 2 || leaders[0].ID != tc.want.ID || leaders[0].ClaimedProposals != tc.claimed {
+			t.Fatalf("unexpected %s ranking: %+v", tc.direction, leaders)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	(&Server{store: f.s}).handler().ServeHTTP(w, httptest.NewRequest("GET", "/overview?sort=claimed", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `sort=claimed&amp;dir=asc#leaderboard">Claimed proposals ↓`) {
+		t.Fatal("missing sortable claimed proposals column")
+	}
+}
+
 func TestLeaderboardOrderingAndAssignmentLinks(t *testing.T) {
 	f := setup(t)
 	task := f.taskReady(t)

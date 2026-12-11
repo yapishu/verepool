@@ -10,7 +10,7 @@ import (
 
 type contributorStats struct {
 	User
-	Proposals, Experiments, Candidates, Accepted, Reviews int
+	Proposals, ClaimedProposals, Experiments, Candidates, Accepted, Reviews int
 	TokenCounts
 	MeteredSessions int
 }
@@ -22,12 +22,15 @@ type contributorProfile struct {
 	Next    int64
 }
 
-const contributorStatsQuery = `SELECT u.id,u.name,u.role,coalesce(w.proposals,0),coalesce(w.experiments,0),coalesce(w.candidates,0),coalesce(w.reviews,0),coalesce(h.accepted,0),coalesce(m.i,0),coalesce(m.o,0),coalesce(m.sessions,0)
+const contributorStatsQuery = `SELECT u.id,u.name,u.role,coalesce(w.proposals,0),coalesce(cl.claimed,0),coalesce(w.experiments,0),coalesce(w.candidates,0),coalesce(w.reviews,0),coalesce(h.accepted,0),coalesce(m.i,0),coalesce(m.o,0),coalesce(m.sessions,0)
 	FROM users u LEFT JOIN (
 		SELECT actor,count(*) FILTER(WHERE action='propose') proposals,count(*) FILTER(WHERE action='experiment') experiments,
 		count(*) FILTER(WHERE action='candidate') candidates,count(*) FILTER(WHERE action='review') reviews FROM events
 		WHERE action IN ('propose','experiment','candidate','review') GROUP BY actor
 	) w ON w.actor=u.id LEFT JOIN (
+		SELECT p.owner,count(DISTINCT p.id) claimed FROM attempts a
+		JOIN tasks t ON t.id=a.task_id JOIN proposals p ON p.id=t.proposal_id GROUP BY p.owner
+	) cl ON cl.owner=u.id LEFT JOIN (
 		SELECT a.owner,count(DISTINCT c.id) accepted FROM candidates c JOIN attempts a ON a.id=c.attempt_id
 		JOIN reviews r ON r.candidate_id=c.id WHERE r.kind='human' AND r.verdict='accept' GROUP BY a.owner
 	) h ON h.owner=u.id LEFT JOIN (
@@ -35,7 +38,7 @@ const contributorStatsQuery = `SELECT u.id,u.name,u.role,coalesce(w.proposals,0)
 	) m ON m.actor=u.id WHERE u.id!='system'`
 
 func (p *contributorStats) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&p.ID, &p.Name, &p.Role, &p.Proposals, &p.Experiments, &p.Candidates, &p.Reviews, &p.Accepted, &p.Input, &p.Output, &p.MeteredSessions)
+	return row.Scan(&p.ID, &p.Name, &p.Role, &p.Proposals, &p.ClaimedProposals, &p.Experiments, &p.Candidates, &p.Reviews, &p.Accepted, &p.Input, &p.Output, &p.MeteredSessions)
 }
 
 func (p contributorStats) Tokens() int64 { return p.Input + p.Output }
@@ -46,6 +49,7 @@ var rankColumns = []rankColumn{
 	{"name", "Contributor", "u.name COLLATE NOCASE"},
 	{"submitted", "Submitted", "coalesce(w.candidates,0)"},
 	{"accepted", "Accepted", "coalesce(h.accepted,0)"},
+	{"claimed", "Claimed proposals", "coalesce(cl.claimed,0)"},
 	{"experiments", "Experiments", "coalesce(w.experiments,0)"},
 	{"reviews", "Reviews", "coalesce(w.reviews,0)"},
 	{"tokens", "Tokens", "m.i+m.o"},

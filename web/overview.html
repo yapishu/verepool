@@ -11,8 +11,8 @@
 <p class="usage-line">{{if .MeteredSessions}}Self-reported tokens · {{.Usage.Input}} input · {{.Usage.Output}} output{{else}}No measured token counts reported yet{{end}}</p>
 <section class="public-updates leaderboard" id="leaderboard">
   <h2>Leaderboard</h2>
-  {{if .Leaders}}<div class="table-wrap"><table><thead><tr>{{range .Columns}}<th scope="col" {{if eq .Key $.Order.Column.Key}}aria-sort="{{if eq $.Order.Direction "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="/?sort={{.Key}}&amp;dir={{$.Order.Next .}}#leaderboard">{{.Label}}{{if eq .Key $.Order.Column.Key}}{{if eq $.Order.Direction "asc"}} ↑{{else}} ↓{{end}}{{end}}</a></th>{{end}}</tr></thead>
-  <tbody>{{range .Leaders}}<tr><td><a href="/contributors/{{.ID}}">{{.Name}}</a></td><td>{{.Candidates}}</td><td>{{.Accepted}}</td><td>{{.Experiments}}</td><td>{{.Reviews}}</td><td>{{if .MeteredSessions}}<span title="{{.Input}} input · {{.Output}} output">{{.Tokens}}</span>{{else}}Unreported{{end}}</td></tr>{{end}}</tbody></table></div>
+  {{if .Leaders}}<div class="table-wrap"><table><thead><tr>{{range .Columns}}<th scope="col" {{if eq .Key $.Order.Column.Key}}aria-sort="{{if eq $.Order.Direction "asc"}}ascending{{else}}descending{{end}}"{{end}}><a {{if eq .Key "claimed"}}title="Distinct proposals by this contributor with at least one task claimed by anyone" {{end}}href="/?sort={{.Key}}&amp;dir={{$.Order.Next .}}#leaderboard">{{.Label}}{{if eq .Key $.Order.Column.Key}}{{if eq $.Order.Direction "asc"}} ↑{{else}} ↓{{end}}{{end}}</a></th>{{end}}</tr></thead>
+  <tbody>{{range .Leaders}}<tr><td><a href="/contributors/{{.ID}}">{{.Name}}</a></td><td>{{.Candidates}}</td><td>{{.Accepted}}</td><td>{{.ClaimedProposals}}</td><td>{{.Experiments}}</td><td>{{.Reviews}}</td><td>{{if .MeteredSessions}}<span title="{{.Input}} input · {{.Output}} output">{{.Tokens}}</span>{{else}}Unreported{{end}}</td></tr>{{end}}</tbody></table></div>
   {{else}}<p class="muted">Rankings appear when contributors publish work.</p>{{end}}
 </section>
 <section class="public-updates">
