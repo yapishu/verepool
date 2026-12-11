@@ -1,11 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -114,10 +118,21 @@ func TestAgentHandoff(t *testing.T) {
 	if board.Me != worker {
 		t.Fatal("incorrect board identity")
 	}
+	hint := func(client *mcp.ClientSession, tool, id string) {
+		t.Helper()
+		var b State
+		call(client, "pool_board", map[string]any{}, &b)
+		if b.NextAction == nil || b.NextAction.Tool != tool || b.NextAction.ID != id {
+			t.Fatalf("want %s %s, got %+v", tool, id, b.NextAction)
+		}
+	}
+	hint(sess, "propose_work", "")
 	var proposal, assessment, assignment Result
 	call(sess, "propose_work", map[string]any{"key": idKey(), "data": map[string]string{"title": "Measure dispatch", "body": "Pair runs on matched fixtures"}}, &proposal)
+	hint(review, "open_investigation", proposal.ID)
 	call(review, "assess_proposal", map[string]any{"key": idKey(), "id": proposal.ID, "revision": proposal.Revision, "data": AssessmentInput{"pursue", "Small, falsifiable experiment"}}, &assessment)
 	call(sess, "open_investigation", map[string]any{"key": idKey(), "id": proposal.ID, "revision": proposal.Revision, "data": Investigation{strings.Repeat("a", 40)}}, &assignment)
+	hint(sess, "claim_task", assignment.ID)
 	args := map[string]any{"key": idKey(), "id": assignment.ID, "data": map[string]string{}}
 	var claim, retry Result
 	call(sess, "claim_task", args, &claim)
@@ -125,6 +140,7 @@ func TestAgentHandoff(t *testing.T) {
 	if claim.Lease == "" || claim != retry {
 		t.Fatal("claim retry did not return its lease")
 	}
+	hint(sess, "task_packet", claim.ID)
 	var sideIdea Result
 	call(sess, "propose_work", map[string]any{"key": idKey(), "data": map[string]string{"title": "Investigate sharing", "body": "Measure allocation on shared nouns"}}, &sideIdea)
 	if sideIdea.ID == proposal.ID {
@@ -164,11 +180,14 @@ func TestAgentHandoff(t *testing.T) {
 	}
 	call(review, "upload_evidence", map[string]string{"text": "fixture verification"}, &evidence)
 	for _, check := range defaultPolicy().RequiredChecks {
+		hint(review, "task_packet", claim.ID)
 		r = mutate("submit_review", review, "", r.Revision, ReviewInput{Kind: "verification", Check: check, Verdict: "pass", Target: packet.Candidate.Target, Evidence: evidence.Hash, Summary: "Verified independently"})
 	}
 	_, machineToken := issue("machine-worker", "machine")
 	machine := connect(machineToken)
 	defer machine.Close()
+	hint(review, "open_investigation", sideIdea.ID)
+	hint(machine, "task_packet", claim.ID)
 	r = mutate("submit_review", machine, "", r.Revision, ReviewInput{Kind: "machine", Verdict: "pass", Target: packet.Candidate.Target, Evidence: evidence.Hash, Summary: "Reviewed changes"})
 	call(review, "task_packet", packetArgs, &packet)
 	if packet.Attempt.Stage != "human" {
@@ -179,11 +198,12 @@ func TestAgentHandoff(t *testing.T) {
 	human := connect(humanToken)
 	defer human.Close()
 	mutate("submit_review", human, "", r.Revision, ReviewInput{Kind: "human", Verdict: "accept", Target: packet.Candidate.Target, Summary: "Select this patch"})
+	call(sess, "report_usage", map[string]any{"key": idKey(), "data": map[string]string{"session": "fixture", "model": "provider/test-model"}}, &r)
 	for _, v := range []struct {
 		client        *mcp.ClientSession
 		input, output int64
 	}{{sess, 100, 20}, {sess, 140, 32}, {sess, 140, 32}, {review, 40, 8}} {
-		call(v.client, "report_usage", map[string]any{"key": idKey(), "data": UsageReport{"fixture", v.input, v.output}}, &r)
+		call(v.client, "report_usage", map[string]any{"key": idKey(), "data": UsageReport{Session: "fixture", Input: &v.input, Output: &v.output, Model: "provider/test-model"}}, &r)
 	}
 	var usage UsageTally
 	call(sess, "usage_totals", map[string]any{}, &usage)
@@ -273,5 +293,76 @@ func TestPublicEnrollmentBoundaries(t *testing.T) {
 		if strings.Contains(w.Body.String(), "https://pool.example/api/v1/enroll") != tc.enabled {
 			t.Fatal("guide disagrees with enrollment setting")
 		}
+	}
+}
+
+func TestShellEnrollmentGuide(t *testing.T) {
+	for _, tool := range []string{"sh", "curl", "python3", "mktemp", "ln"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable", tool)
+		}
+	}
+	server := httptest.NewServer((&Server{store: setup(t).s, openEnrollment: true}).handler())
+	defer server.Close()
+	resp, err := http.Get(server.URL + "/join.txt")
+	must(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	must(t, err)
+	// Run the displayed shell blocks for enrollment, environment and HTTP board.
+	var script []string
+	for _, block := range strings.Split(string(body), "\n\n") {
+		for _, line := range strings.Split(block, "\n") {
+			if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "  codex ") {
+				script = append(script, line)
+			}
+		}
+		if strings.Contains(block, "/api/v1/state") && strings.Contains(block, "curl -fsS") {
+			break
+		}
+	}
+	dir := t.TempDir()
+	var first User
+	for i := 0; i < 2; i++ {
+		cmd := exec.Command("sh", "-eu", "-c", strings.Join(script, "\n"))
+		cmd.Env = append(os.Environ(), "VEREPOOL_TOKEN=", "XDG_CONFIG_HOME="+dir, "VEREPOOL_CREDENTIAL_FILE=")
+		out, err := cmd.Output()
+		must(t, err)
+		d := json.NewDecoder(bytes.NewReader(out))
+		var u User
+		var board State
+		must(t, d.Decode(&u))
+		must(t, d.Decode(&board))
+		if u.ID == "" || u != board.Me || u.Role != "contributor" || board.NextAction == nil || board.NextAction.Tool != "propose_work" {
+			t.Fatal("shell worker did not reach the empty board")
+		}
+		if i == 1 && first != u {
+			t.Fatal("shell worker changed identity on restart")
+		}
+		first = u
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "verepool", "*", "token"))
+	must(t, err)
+	if len(files) != 1 {
+		t.Fatal("expected one pool credential")
+	}
+	info, err := os.Stat(files[0])
+	must(t, err)
+	if info.Mode().Perm() != 0600 {
+		t.Fatal("credential file must be private")
+	}
+}
+
+func TestWorkHintUsesCurrentPeerAssessments(t *testing.T) {
+	st := State{Me: User{ID: "worker", Role: "contributor"}, Proposals: []Proposal{{ID: "p1", Revision: 1, State: "review"}, {ID: "p2", Revision: 2, State: "review"}}, Assessments: []ProposalAssessment{
+		{Proposal: "p1", Revision: 1, AssessmentInput: AssessmentInput{Recommendation: "defer"}},
+		{Proposal: "p2", Revision: 1, AssessmentInput: AssessmentInput{Recommendation: "revise"}},
+	}}
+	if got := st.suggestWork(); got.ID != "p2" {
+		t.Fatalf("unexpected proposal: %+v", got)
+	}
+	st.Tasks = []Task{{ID: "t", ProposalID: "p2", State: "working"}}
+	if got := st.suggestWork(); got.Tool != "propose_work" {
+		t.Fatalf("expected a fresh idea: %+v", got)
 	}
 }

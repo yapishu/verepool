@@ -75,6 +75,8 @@ func localHost(hostport string) bool {
 func (s *Server) handler() http.Handler {
 	mux := http.NewServeMux()
 	s.agentRoutes(mux)
+	mux.HandleFunc("GET /api/v1/metrics", s.metricsHandler)
+	mux.HandleFunc("GET /api/v1/metrics/series", s.metricsHandler)
 	assets, _ := fs.Sub(webFiles, "web")
 	tmpl := template.Must(template.ParseFS(webFiles, "web/index.html", "web/overview.html"))
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.FS(assets))))

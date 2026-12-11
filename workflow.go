@@ -118,19 +118,8 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		if err := decode(c.Data, &d); err != nil {
 			return result, err
 		}
-		if blank(d.Session) || len(d.Session) > 128 || d.Input < 0 || d.Output < 0 || d.Input > 1_000_000_000_000 || d.Output > 1_000_000_000_000 {
-			return result, invalid("supply a session ID (up to 128 bytes) and cumulative input/output counts between 0 and one trillion")
-		}
-		res, err := tx.Exec(`INSERT INTO token_usage VALUES (?,?,?,?) ON CONFLICT(actor,session) DO UPDATE SET input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens WHERE input_tokens<=excluded.input_tokens AND output_tokens<=excluded.output_tokens`, u.ID, d.Session, d.Input, d.Output)
-		if err != nil {
+		if err := recordUsage(tx, u.ID, d, now); err != nil {
 			return result, err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return result, err
-		}
-		if n == 0 {
-			return result, conflict("session counters cannot decrease")
 		}
 		result.ID = u.ID
 		result.Message = "Session usage recorded"
@@ -260,7 +249,10 @@ func (s *Store) execute(tx *sql.Tx, u User, c Command) (Result, error) {
 		}
 		if c.ID == "" {
 			if err := tx.QueryRow(`SELECT id FROM tasks WHERE state='ready' ORDER BY priority DESC,created LIMIT 1`).Scan(&c.ID); err != nil {
-				return result, missing(err)
+				if err == sql.ErrNoRows {
+					return result, &problem{404, "No task is ready. Read next_action on the board to open an investigation or propose work."}
+				}
+				return result, err
 			}
 		}
 		t, err := getTask(tx, c.ID)

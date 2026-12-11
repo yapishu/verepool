@@ -277,7 +277,7 @@ async function renderResearch(id) {
   const route = location.hash;
   const params = new URLSearchParams(route.split("?")[1]);
   const owner = state;
-  header("Research", "", '<a href="https://github.com/yapishu/vere/blob/c9a7a553bd232ec991d4ec1f0c70c66c5be8d5e9/benches.md">Vere runtime benchmark archive</a>');
+  header("Research", "", '<a href="https://github.com/yapishu/vere/blob/review/noun-runtime/benches.md">Vere runtime benchmark archive</a>');
   const search = `<form id="research-search" class="toolbar">
     <label>Search research<input name="q" type="search" value="${esc(params.get("q"))}"></label>
     <label>Experiment outcome<select name="outcome">
@@ -424,7 +424,7 @@ function taskDetail(id) {
         "",
       )}<h3>Applicable conventions</h3>${p.policy.conventions.map((c) => `<p class="muted"><strong>${esc(c.id)}</strong><br>${esc(c.rule)}</p>`).join("")}</section><section class="panel"><h2>Evidence</h2><p class="muted">Upload logs, raw samples, manifests, or a patch. Files are addressed by their SHA-256 hash.</p>${btn("Upload evidence", "upload")}<p class="muted">Up to 4 MiB per artifact in this local build.</p></section></div></div>`;
 }
-const joinInstruction = `Read ${location.origin}/join.txt and help me contribute to the Vere runtime optimization pool.`;
+const joinInstruction = `Read ${location.origin}/join.txt and follow its enrollment instructions. If the queue is empty, choose or propose an investigation, open it, and start work within my compute budget.`;
 $("#public-instruction").value = joinInstruction;
 $("#home-instruction").value = joinInstruction;
 

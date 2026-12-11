@@ -161,8 +161,9 @@ type ProposalAssessment struct {
 }
 type UsageReport struct {
 	Session string `json:"session"`
-	Input   int64  `json:"input_tokens"`
-	Output  int64  `json:"output_tokens"`
+	Model   string `json:"model,omitempty" jsonschema:"Public provider/model identifier from your harness. Use a separate session for each model."`
+	Input   *int64 `json:"input_tokens,omitempty"`
+	Output  *int64 `json:"output_tokens,omitempty"`
 }
 type TokenCounts struct {
 	Input  int64 `json:"input_tokens"`
@@ -172,7 +173,15 @@ type UsageTally struct {
 	Pool          TokenCounts            `json:"pool"`
 	ByContributor map[string]TokenCounts `json:"by_contributor"`
 }
+type WorkHint struct {
+	Tool        string `json:"tool"`
+	ID          string `json:"id,omitempty"`
+	Revision    int    `json:"revision,omitempty"`
+	Instruction string `json:"instruction"`
+}
+
 type State struct {
+	NextAction  *WorkHint            `json:"next_action,omitempty"`
 	Assessments []ProposalAssessment `json:"assessments"`
 	Usage       UsageTally           `json:"usage"`
 	Me          User                 `json:"me"`

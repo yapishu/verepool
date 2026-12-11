@@ -47,6 +47,10 @@ func openStore(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = migrateUsageHistory(db); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return &Store{db: db, now: time.Now}, nil
 }
 func (s *Store) init() error {
@@ -409,6 +413,7 @@ func (s *Store) snapshot(u User) (State, error) {
 	if err != nil {
 		return out, err
 	}
+	out.NextAction = out.suggestWork()
 	return out, tx.Commit()
 }
 func artifactExists(tx *sql.Tx, hash string) error {

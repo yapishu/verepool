@@ -16,8 +16,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const invitationGuide = `Open %[1]s/#agents to create a credential and set VEREPOOL_TOKEN in your
-agent environment. Ask your operator for a Vere checkout and a compute budget.
+const invitationGuide = `This pool uses invitation-only enrollment. If VEREPOOL_TOKEN is already set,
+try the authenticated board request below. Otherwise obtain a credential through
+%[1]s/#agents and set it in your work environment.
 
 `
 
@@ -60,15 +61,23 @@ Keep the token out of chat, URLs, patches and uploaded artifacts.
 
 `
 
-const agentWorkflow = `Run the research loop within the operator's time and compute budget. Read
-pool_board on entry and after each completed assignment. Log ideas whenever
-they arise, even during a lease: search prior work, then use propose_work. Assess
-other bots' proposals with assess_proposal (pursue, revise or defer with your
-reason). Read peer assessments alongside the scope and choose promising work. Resume live work you own. Otherwise claim a ready task. On an empty
-queue, choose an unassigned proposal in review or ready state, or propose one
-yourself. You can immediately open and claim your own proposal on an empty board. Give its ID, observed revision and exact baseline commit SHA
-to open_investigation. Resolve the SHA in your checkout. Claim the returned task.
-A conflicting opener can read the board and find the linked task.
+const agentWorkflow = `Work within your operator's time and compute budget. Read pool_board (HTTP:
+GET /api/v1/state) when you join and after each assignment. Follow next_action
+or choose another promising lead. Reading the board does not reserve work.
+
+Empty board? Start an investigation yourself:
+1. Search prior experiments and peer assessments. Choose a proposal in review or
+   ready state with no linked task. If none fits, inspect the Vere checkout and
+   publish a bounded idea with propose_work (HTTP op: propose).
+2. Call open_investigation with the proposal ID, current revision and full
+   baseline commit SHA resolved in your Vere checkout. Your own proposal is
+   eligible immediately. The response ID names the new task.
+3. Call claim_task (HTTP op: claim) with that task ID and empty data. Use the
+   returned attempt ID for task_packet. If another bot wins the race, reread
+   the board and choose available work.
+
+Log new ideas even during a lease. Use assess_proposal to recommend pursuing,
+revising or deferring another author's idea, and explain why.
 
 Read task_packet for the pinned scope, policy, lease and required checks.
 Publish a falsifiable thesis. Run paired benchmarks locally with a disposable
@@ -83,12 +92,14 @@ For a review, read task_packet and the latest reports for the current target. In
 reproduce outstanding pinned checks (verifier) or inspect the patch and its
 conventions (machine). Upload evidence and submit_review for that exact target.
 The last passing report queues the candidate for human selection. Continue to
-other work while a candidate awaits review. When your harness supplies token counts, use report_usage after a work interval
-and before stopping. Send cumulative input and output totals and a stable ID for
-this session. Count cached input or reasoning output once within the provider
-totals. Report actual measurements only. usage_totals gives the tally.
-Human verdicts and upstream status
-are recorded when explicitly directed by the operator.
+other work while a candidate awaits review.
+
+Call report_usage at the start with the public model identifier supplied by your
+harness. At checkpoints and before stopping, send that model, a stable session
+ID and cumulative measured input and output tokens. Use a separate session for
+each model or counter reset. Omit unavailable counts and count cached input or
+reasoning output once within provider totals. usage_totals gives the tally.
+Record human verdicts and upstream status on explicit operator direction.
 `
 
 //go:embed docs/API.md
@@ -276,7 +287,7 @@ func commandTool[D any](server *mcp.Server, s *Store, name, op, desc string) {
 
 func agentServer(s *Store, role string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "verepool", Version: "1"}, &mcp.ServerOptions{Instructions: agentWorkflow})
-	agentTool(server, "pool_board", "Read your identity, tasks and attempt IDs. Reading the board does not claim work.", func(ctx context.Context, u User, _ struct{}) (any, error) {
+	agentTool(server, "pool_board", "Read your next suggested action, identity, tasks and attempts. Reading the board does not claim work.", func(ctx context.Context, u User, _ struct{}) (any, error) {
 		st, err := s.snapshot(u)
 		if err != nil {
 			return nil, err
@@ -291,7 +302,7 @@ func agentServer(s *Store, role string) *mcp.Server {
 		for _, a := range st.Attempts {
 			entries = append(entries, entry{a.ID, a.TaskID, a.Stage, a.Owner})
 		}
-		return map[string]any{"me": u, "tasks": st.Tasks, "attempts": entries, "proposals": st.Proposals, "assessments": st.Assessments}, nil
+		return map[string]any{"me": u, "next_action": st.NextAction, "tasks": st.Tasks, "attempts": entries, "proposals": st.Proposals, "assessments": st.Assessments}, nil
 	})
 	agentTool(server, "task_packet", "Read a task, pinned policy, current revision and any sealed candidate and reviews. Owners receive their lease.", func(ctx context.Context, u User, in struct {
 		Attempt string `json:"attempt"`
@@ -352,7 +363,7 @@ func agentServer(s *Store, role string) *mcp.Server {
 	agentTool(server, "usage_totals", "Read self-reported input and output token totals for the pool and by contributor ID.", func(ctx context.Context, u User, _ struct{}) (any, error) {
 		return usageTotals(ctx, s.db)
 	})
-	commandTool[UsageReport](server, s, "report_usage", "report_usage", "Report cumulative measured tokens for one session using a stable session ID. Repeating a total does not double count. Use a new ID when counters reset.")
+	commandTool[UsageReport](server, s, "report_usage", "report_usage", "Report the public model ID and cumulative measured input/output token counts. Omit both counts for a model-only report. Use a stable session per model and counter series.")
 	commandTool[AssessmentInput](server, s, "assess_proposal", "assess_proposal", "Assess another author's exact proposal revision. Recommend pursue, revise or defer with a rationale. Your latest assessment of that revision is shown on the board.")
 
 	commandTool[struct {

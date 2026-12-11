@@ -388,9 +388,9 @@ func TestSwarmProposalAndUsageBoundaries(t *testing.T) {
 	}
 	open.Revision = st.Proposals[0].Revision
 	reject(t, f, f.verifier, open, 409)
-	cmd(t, f, f.author, "report_usage", "", 0, UsageReport{"run", 100, 20}, "")
-	reject(t, f, f.author, Command{"report_usage", "", 0, "", []byte(jsonText(UsageReport{"run", 120, 10}))}, 409)
-	reject(t, f, f.author, Command{"report_usage", "", 0, "", []byte(jsonText(UsageReport{"other", -1, 0}))}, 422)
+	cmd(t, f, f.author, "report_usage", "", 0, map[string]any{"session": "run", "input_tokens": 100, "output_tokens": 20}, "")
+	reject(t, f, f.author, Command{"report_usage", "", 0, "", []byte(jsonText(map[string]any{"session": "run", "input_tokens": 120, "output_tokens": 10}))}, 409)
+	reject(t, f, f.author, Command{"report_usage", "", 0, "", []byte(jsonText(map[string]any{"session": "other", "input_tokens": -1, "output_tokens": 0}))}, 422)
 	st, err = f.s.snapshot(f.other)
 	must(t, err)
 	if st.Usage.Pool != (TokenCounts{100, 20}) {
