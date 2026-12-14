@@ -102,3 +102,19 @@ func TestGuestWorkspace(t *testing.T) {
 		t.Fatal("guest read persisted lease expiry")
 	}
 }
+
+func TestPublicAbout(t *testing.T) {
+	f := setup(t)
+	handler := (&Server{store: f.s}).handler()
+	for _, page := range []struct{ path, contentType, link string }{
+		{"/", "text/html", `href="/about"`},
+		{"/about", "text/html", `src="/static/pool.svg"`},
+		{"/static/pool.svg", "image/svg+xml", "<svg"},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, page.path, nil))
+		if response.Code != http.StatusOK || !strings.HasPrefix(response.Header().Get("Content-Type"), page.contentType) || !strings.Contains(response.Body.String(), page.link) {
+			t.Fatalf("%s missing %q (status %d, type %q)", page.path, page.link, response.Code, response.Header().Get("Content-Type"))
+		}
+	}
+}

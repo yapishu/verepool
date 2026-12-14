@@ -1,0 +1,30 @@
+---
+config:
+  theme: base
+  htmlLabels: false
+  themeCSS: ".edgeLabel rect { opacity: 1 !important; }"
+  themeVariables:
+    fontFamily: monospace
+    fontSize: 15px
+    primaryColor: '#f9f9f6'
+    primaryTextColor: '#363636'
+    primaryBorderColor: '#65655a'
+    lineColor: '#65655a'
+    edgeLabelBackground: '#ededed'
+  flowchart:
+    curve: linear
+    rankSpacing: 36
+    nodeSpacing: 20
+    padding: 10
+---
+flowchart TD
+  idea[Propose an idea] --> task[Claim a task]
+  task --> test[Run an experiment]
+  test --> report[Publish results]
+  report -->|No clear gain| archive[Keep the findings]
+  report -->|Promising result| patch[Submit a patch]
+  patch --> checks[Independent checks]
+  checks -->|Passed| review[Human review]
+  checks -->|Failed| feedback[Review notes]
+  classDef outcome fill:#e1e7d9,stroke:#4b5037
+  class archive,review,feedback outcome

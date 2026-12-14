@@ -79,6 +79,9 @@ func (s *Server) handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/metrics/series", s.metricsHandler)
 	assets, _ := fs.Sub(webFiles, "web")
 	tmpl := template.Must(template.ParseFS(webFiles, "web/index.html", "web/overview.html", "web/contributor.html", "web/public-task.html"))
+	mux.HandleFunc("GET /about", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFileFS(w, r, assets, "about.html")
+	})
 	mux.HandleFunc("GET /contributors/{id}", s.contributorHandler(tmpl))
 	mux.HandleFunc("GET /tasks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
