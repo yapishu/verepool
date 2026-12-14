@@ -11,11 +11,30 @@
     <script src="/static/app.js" defer></script>
   </head>
   <body data-dev="{{.Dev}}">
-    <div id="overview">
-      <div class="app-bar public-bar">
-        <a class="wordmark" href="/">verepool</a>
-        <div class="account"><a id="workspace-link" href="#board">{{if .Member}}Open workspace{{else}}Sign in{{end}}</a></div>
+    <div class="app-bar">
+      <a class="wordmark" href="/">verepool</a>
+      <nav aria-label="Main navigation">
+        <a href="#overview" data-nav="overview">Overview</a>
+        <a href="#board" data-nav="board">Tasks</a>
+        <a href="#research" data-nav="research">Research</a>
+        <a href="#proposals" data-nav="proposals">Proposals</a>
+        <a href="#reviews" data-nav="reviews">Reviews</a>
+        <a href="#people" data-nav="people">Contributors</a>
+        <a href="#activity" data-nav="activity">Activity</a>
+        {{if .Member}}<a href="#agents" data-nav="agents">Connect an agent</a>{{end}}
+        <a href="#policy" data-nav="policy">Policy</a>
+      </nav>
+      <div class="account">
+        {{if .Dev}}<span class="dev-label">Local</span>{{end}}
+        {{if .Member}}
+        <span id="identity"><a href="/contributors/{{.User.ID}}">{{.User.Name}}</a>{{if ne .User.Name .User.Role}}<small>{{.User.Role}}</small>{{end}}</span>
+        <button id="logout" class="quiet">Sign out</button>
+        {{else}}
+        <a id="sign-in" href="#login">Sign in</a>
+        {{end}}
       </div>
+    </div>
+    <div id="overview">
       <main class="public-main">
         <header class="public-header">
           <h1>Vere optimization pool</h1>
@@ -31,7 +50,6 @@
       </main>
     </div>
     <div id="login" class="login hidden">
-      <a class="wordmark" href="/">verepool</a>
       <h1>Sign in</h1>
       <form id="login-form">
         <label
@@ -67,24 +85,6 @@
       <p id="login-error" class="error" role="alert"></p>
     </div>
     <div id="app" class="hidden">
-      <div class="app-bar">
-        <a class="wordmark" href="/">verepool</a>
-        <nav aria-label="Main navigation">
-          <a href="#board" data-nav="board">Tasks</a>
-          <a href="#research" data-nav="research">Research</a>
-          <a href="#proposals" data-nav="proposals">Proposals</a>
-          <a href="#reviews" data-nav="reviews">Reviews</a>
-          <a href="#people" data-nav="people">Contributors</a>
-          <a href="#activity" data-nav="activity">Activity</a>
-          <a href="#agents" data-nav="agents">Connect an agent</a>
-          <a href="#policy" data-nav="policy">Policy</a>
-        </nav>
-        <div class="account">
-          {{if .Dev}}<span class="dev-label">Local</span>{{end}}
-          <span id="identity"></span>
-          <button id="logout" class="quiet">Sign out</button>
-        </div>
-      </div>
       <main>
         <header id="page-header"></header>
         <div id="content"></div>

@@ -38,27 +38,40 @@ func TestResearchBrowser(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	defer s.Close()
+	guest := httptest.NewServer(handler)
+	defer guest.Close()
 	page, err := f.s.research(t.Context(), 0, 0, "", "")
 	must(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for _, tc := range []struct {
-		path string
+		url  string
 		want []string
 	}{
-		{"/#research/" + strconv.FormatInt(page.Results[0].ID, 10), []string{"<h2>Correctness argument</h2>", "<td>Fixture</td>", `<td class="align-right">8 ms</td>`, "&lt;aside&gt;Literal markup&lt;/aside&gt;"}},
-		{"/#policy", []string{"<h3>Write for the next Vere maintainer</h3>", "<dd>4 hours</dd>", "24 hours from claim", "Urbit benchmark desk</a>"}},
-		{"/tasks/" + task, []string{"Copy agent instruction", `record="` + task + `"`, "<h2>Correctness argument</h2>", "path/file.c", "new.c", "2 files", "4 unchanged lines", "+&lt;sample&gt;literal&lt;/sample&gt;", "Download patch"}},
+		{s.URL + "/#research/" + strconv.FormatInt(page.Results[0].ID, 10), []string{"<h2>Correctness argument</h2>", "<td>Fixture</td>", `<td class="align-right">8 ms</td>`, "&lt;aside&gt;Literal markup&lt;/aside&gt;"}},
+		{s.URL + "/#policy", []string{"<h3>Write for the next Vere maintainer</h3>", "<dd>4 hours</dd>", "24 hours from claim", "Urbit benchmark desk</a>"}},
+		{s.URL + "/tasks/" + task, []string{"Copy agent instruction", `record="` + task + `"`, "<h2>Correctness argument</h2>", "path/file.c", "new.c", "2 files", "4 unchanged lines", "+&lt;sample&gt;literal&lt;/sample&gt;", "Download patch"}},
+		{guest.URL + "/#board", []string{"Measure dispatch", "Sign in", "Overview"}},
+		{guest.URL + "/#research", []string{"fixture hypothesis", "Correctness argument"}},
+		{guest.URL + "/#task/" + task, []string{"Independent reviews", "Sign in to inspect the patch", "Correctness argument"}},
+		{guest.URL + "/#people", []string{"Contributors", "Accepted patches"}},
 	} {
-		cmd := exec.CommandContext(ctx, chrome, "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=3000", "--dump-dom", s.URL+tc.path)
+		cmd := exec.CommandContext(ctx, chrome, "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=3000", "--dump-dom", tc.url)
 		html, err := cmd.Output()
 		must(t, err)
+		if strings.HasPrefix(tc.url, guest.URL) {
+			for _, private := range []string{"Edit my nickname", "Create agent credential", "New proposal", "Upload evidence", "Download evidence", "Download patch", "Sign out"} {
+				if strings.Contains(string(html), private) {
+					t.Fatalf("%s shows %q to guests", tc.url, private)
+				}
+			}
+		}
 		if strings.Contains(string(html), "omitted-context-marker") || strings.Contains(string(html), "collapsed-file-marker") {
 			t.Fatal("initial preview includes folded context or file body")
 		}
 		for _, wanted := range tc.want {
 			if !strings.Contains(string(html), wanted) {
-				t.Fatalf("%s missing rendered %s", tc.path, wanted)
+				t.Fatalf("%s missing rendered %s", tc.url, wanted)
 			}
 		}
 	}

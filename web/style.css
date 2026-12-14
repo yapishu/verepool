@@ -110,6 +110,8 @@ button:disabled {
   border-bottom: 1px solid var(--line);
 }
 nav {
+  overflow-x: auto;
+  white-space: nowrap;
   display: flex;
   gap: 24px;
   align-self: stretch;

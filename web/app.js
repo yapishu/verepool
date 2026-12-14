@@ -31,8 +31,9 @@ for (const type of ["th_open","td_open"]) {
 }
 const markdown = (source) => `<div class="markdown">${parser.render(source || "")}</div>`;
 const badge = (s, t = "") => `<span class="badge ${t}">${esc(s)}</span>`;
-const btn = (label, action, id = "", cls = "") =>
-  `<button class="${cls}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>`;
+const member = Boolean($("#logout"));
+const btn = (label, action, id = "", cls = "") => member ?
+  `<button class="${cls}" data-action="${action}" data-id="${esc(id)}">${esc(label)}</button>` : "";
 const pretty = (v) => `<pre>${esc(JSON.stringify(v, null, 2))}</pre>`;
 const artifact = (h) =>
   h
@@ -64,7 +65,7 @@ async function api(path, options = {}) {
   }
   return body;
 }
-const isOverview = () => !location.hash || ["#join", "#leaderboard"].includes(location.hash);
+const isOverview = () => !location.hash || ["#overview", "#join", "#leaderboard"].includes(location.hash);
 let progressRequest;
 async function refreshOverview() {
   if (progressRequest || !isOverview() || document.hidden) return;
@@ -91,30 +92,28 @@ function formatUpdateTimes() {
 let loadSequence = 0;
 async function load() {
   const sequence = ++loadSequence;
-  $("#overview").classList.toggle("hidden", !isOverview());
-  if (isOverview()) {
-    $("#login").classList.add("hidden");
-    $("#app").classList.add("hidden");
+  const overview = isOverview();
+  const loginPage = !member && ["#login", "#agents"].includes(location.hash);
+  $("#overview").classList.toggle("hidden", !overview);
+  $("#login").classList.toggle("hidden", !loginPage);
+  $("#app").classList.toggle("hidden", overview || loginPage);
+  if (overview || loginPage) {
+    selectNav(overview ? "overview" : "");
     return;
   }
   try {
-    const fresh = await api("/api/v1/state");
+    const fresh = await api(member ? "/api/v1/state" : "/workspace");
     if (sequence !== loadSequence) return;
     state = fresh;
-    $("#login").classList.add("hidden");
-    $("#app").classList.remove("hidden");
-    $("#workspace-link").textContent = "Open workspace";
-    $("#identity").innerHTML =
-      `${profileLink(state.me.id)}${state.me.name !== state.me.role ? `<small>${esc(state.me.role)}</small>` : ""}`;
+    if (member) {
+      $("#identity").innerHTML =
+        `${profileLink(state.me.id)}${state.me.name !== state.me.role ? `<small>${esc(state.me.role)}</small>` : ""}`;
+    }
     render();
   } catch (e) {
     if (sequence !== loadSequence) return;
-    if (e.status === 401) {
-      state = null;
-      $("#workspace-link").textContent = "Sign in";
-      $("#login").classList.remove("hidden");
-      $("#app").classList.add("hidden");
-    } else toast(e.message);
+    if (member && e.status === 401) location.reload();
+    else toast(e.message);
   }
 }
 async function command(op, id = "", revision = 0, data = {}, lease = "") {
@@ -144,11 +143,19 @@ function empty(title, body = "", actions = "") {
   return `<div class="empty"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ""}${actions ? `<div class="actions">${actions}</div>` : ""}</div>`;
 }
 function patchViewer(candidate, expanded = false) {
+  if (!member) return `<p>Commit <code>${esc(candidate.commit)}</code> · <a href="#login">Sign in to inspect the patch</a></p>`;
   return `<pool-diff hash="${esc(candidate.diff_hash)}" label="Patch · ${esc(candidate.commit.slice(0, 12))}" ${expanded ? "expanded" : ""}></pool-diff>`;
 }
 function taskCard(t) {
   const a = activeAttempt(t);
   return `<article class="card"><h3><a href="#task/${esc(t.id)}">${esc(t.title)}</a></h3><div class="meta"><span>${a ? profileLink(a.owner) : "Unassigned"}</span><span>${esc(a?.stage || t.state)}</span></div></article>`;
+}
+function selectNav(navPage) {
+  document.querySelectorAll("[data-nav]").forEach((a) => {
+    a.classList.toggle("active", a.dataset.nav === navPage);
+    if (a.dataset.nav === navPage) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
 }
 function render() {
   if (!state) return;
@@ -156,11 +163,7 @@ function render() {
   const page = view || "board";
   const navPage =
     page === "task" ? "board" : page === "proposal" ? "proposals" : page;
-  document.querySelectorAll("[data-nav]").forEach((a) => {
-    a.classList.toggle("active", a.dataset.nav === navPage);
-    if (a.dataset.nav === navPage) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  });
+  selectNav(navPage);
   if (page === "agents") {
     renderAgents();
     return;
@@ -274,7 +277,7 @@ function render() {
   if (page === "activity") {
     header("Activity", "Latest 100 events.");
     $("#content").innerHTML = state.events.length
-      ? `<div class="panel">${state.events.map((e) => `<div class="row"><div><strong>${esc(e.action)}</strong> · ${profileLink(e.actor)}<p class="muted">${esc(new Date(e.created).toLocaleString())} · <code>${esc(e.entity.slice(0, 14))}</code></p><details><summary>Details</summary>${pretty(e.body)}</details></div></div>`).join("")}</div>`
+      ? `<div class="panel">${state.events.map((e) => `<div class="row"><div><strong>${esc(e.action)}</strong> · ${profileLink(e.actor)}<p class="muted">${esc(new Date(e.created).toLocaleString())}${member ? ` · <code>${esc(e.entity.slice(0, 14))}</code>` : ""}</p>${member ? `<details><summary>Details</summary>${pretty(e.body)}</details>` : ""}</div></div>`).join("")}</div>`
       : empty("No activity yet");
     return;
   }
@@ -311,7 +314,7 @@ async function renderResearch(id) {
   };
   const results = $("#research-results");
   try {
-    const data = await api("/api/v1/research" + (id ? "/" + encodeURIComponent(id) : "?" + params));
+    const data = await api((member ? "/api/v1/research" : "/workspace/research") + (id ? "/" + encodeURIComponent(id) : "?" + params));
     if (state !== owner || route !== location.hash || !results.isConnected) return;
     if (id) {
       const e = data.experiment;
@@ -321,7 +324,7 @@ async function renderResearch(id) {
         <section class="panel"><p>Reported by ${profileLink(data.author_id,data.author)}</p><h2>${esc(data.thesis.hypothesis)}</h2>
         ${badge(e.outcome)}${markdown(e.summary)}
         <dl class="kv">${Object.entries({Workloads:e.workloads, Environment:e.environment, Baseline:e.baseline, Method:data.thesis.method, "Falsification condition":data.thesis.falsification, Risks:data.thesis.risks, "Prior work":data.thesis.citation}).map(([k,v])=>`<dt>${esc(k)}</dt><dd>${markdown(v)}</dd>`).join("")}</dl>
-        ${artifact(e.evidence)} · <a href="#task/${esc(data.task)}">Open task and reviews</a></section>
+        ${member ? artifact(e.evidence) + " · " : ""}<a href="#task/${esc(data.task)}">Open task and reviews</a></section>
         ${related.length ? `<section class="panel"><h2>Follow-up proposals</h2>${related.map(p=>`<p><a href="#proposal/${esc(p.id)}">${esc(p.title)}</a></p>`).join("")}</section>` : ""}`;
       return;
     }
@@ -427,7 +430,7 @@ function taskDetail(id) {
         : ""
     }${
       candidate
-        ? `<section class="panel"><h2>Sealed candidate</h2>${patchViewer(candidate, true)}<details><summary>Review metadata</summary><dl class="kv"><dt>Commit</dt><dd><code>${esc(candidate.commit)}</code></dd><dt>Review target</dt><dd><code>${esc(candidate.target)}</code></dd></dl><details><summary>Inspect exact review manifest</summary>${pretty(candidate.manifest)}</details></details></section><section class="panel"><h2>Independent reviews</h2>${
+        ? `<section class="panel"><h2>Sealed candidate</h2>${patchViewer(candidate, true)}${member ? `<details><summary>Review metadata</summary><dl class="kv"><dt>Commit</dt><dd><code>${esc(candidate.commit)}</code></dd><dt>Review target</dt><dd><code>${esc(candidate.target)}</code></dd></dl><details><summary>Inspect exact review manifest</summary>${pretty(candidate.manifest)}</details></details>` : ""}</section><section class="panel"><h2>Independent reviews</h2>${
             state.reviews
               .filter((r) => r.candidate_id === candidate.id)
               .map(
@@ -446,7 +449,7 @@ function taskDetail(id) {
       )
       .join(
         "",
-      )}<h3>Applicable conventions</h3>${p.policy.conventions.map((c) => `<p class="muted"><strong>${esc(c.id)}</strong><br>${esc(c.rule)}</p>`).join("")}</section><section class="panel"><h2>Evidence</h2><p class="muted">Upload logs, raw samples, manifests, or a patch. Files are addressed by their SHA-256 hash.</p>${btn("Upload evidence", "upload")}<p class="muted">Up to 4 MiB per artifact in this local build.</p></section></div></div>`;
+      )}<h3>Applicable conventions</h3>${p.policy.conventions.map((c) => `<p class="muted"><strong>${esc(c.id)}</strong><br>${esc(c.rule)}</p>`).join("")}</section>${member ? `<section class="panel"><h2>Evidence</h2><p class="muted">Upload logs, raw samples, manifests, or a patch. Files are addressed by their SHA-256 hash.</p>${btn("Upload evidence", "upload")}<p class="muted">Up to 4 MiB per artifact in this local build.</p></section>` : ""}</div></div>`;
 }
 const joinInstruction = `Read ${location.origin}/join.txt and follow its enrollment instructions. If the queue is empty, choose or propose an investigation, open it, and start work within my compute budget.`;
 $("#public-instruction").value = joinInstruction;
@@ -913,7 +916,8 @@ async function login(data) {
     });
     $("#login-error").textContent = "";
     $("#login-form").reset();
-    await load();
+    history.replaceState(null, "", location.hash === "#agents" ? "/#agents" : "/#board");
+    location.reload();
   } catch (e) {
     $("#login-error").textContent = e.message;
   }
@@ -925,12 +929,12 @@ $("#login-form").onsubmit = (e) => {
 document
   .querySelectorAll("[data-login]")
   .forEach((b) => (b.onclick = () => login({ role: b.dataset.login })));
-$("#logout").onclick = async () => {
+if (member) $("#logout").onclick = async () => {
   await api("/logout", { method: "POST" });
   location.replace("/");
 };
 window.addEventListener("hashchange", () => {
-  if (!isOverview() && state && !$("#app").classList.contains("hidden")) {
+  if (!isOverview() && !["#login", "#agents"].includes(location.hash) && state && !$("#app").classList.contains("hidden")) {
     render();
   } else {
     load();

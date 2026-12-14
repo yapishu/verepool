@@ -147,3 +147,49 @@ func (s *Store) publicUpdates(ctx context.Context, actor string, before int64, l
 	}
 	return updates, rows.Err()
 }
+
+// Public reads reflect expired work without changing leases. Keep event payloads,
+// agent evidence, and sealed manifests in the authenticated workspace.
+func (st *State) publicView(now int64) {
+	expired := make(map[string]bool)
+	for i := range st.Attempts {
+		a := &st.Attempts[i]
+		if oneOf(a.Stage, "assigned", "thesis", "experiment", "patch") && a.LeaseUntil <= now {
+			expired[a.TaskID] = true
+			a.Stage = "interrupted"
+		}
+		a.LeaseToken, a.LeaseUntil, a.LeaseMax = "", 0, 0
+		var experiment Experiment
+		if json.Unmarshal(a.Experiment, &experiment) == nil {
+			experiment.Evidence = ""
+			a.Experiment = json.RawMessage(jsonText(experiment))
+		} else {
+			a.Experiment = nil
+		}
+	}
+	for i := range st.Tasks {
+		t := &st.Tasks[i]
+		if expired[t.ID] && t.State == "working" {
+			t.State = "ready"
+		}
+	}
+	for i := range st.Events {
+		st.Events[i].Body = nil
+		st.Events[i].Entity = ""
+	}
+	for i := range st.Candidates {
+		c := &st.Candidates[i]
+		c.Manifest, c.DiffHash, c.Target = nil, "", ""
+	}
+	for i := range st.Reviews {
+		r := &st.Reviews[i]
+		var report struct {
+			Summary string `json:"summary"`
+		}
+		if json.Unmarshal(r.Body, &report) == nil {
+			r.Body = json.RawMessage(jsonText(report))
+		} else {
+			r.Body = json.RawMessage("{}")
+		}
+	}
+}

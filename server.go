@@ -109,9 +109,9 @@ func (s *Server) handler() http.Handler {
 			fail(w, err)
 			return
 		}
-		_, authErr := s.user(r)
+		member, authErr := s.user(r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "OpenEnrollment": s.openEnrollment, "Progress": progress, "ReportTemplate": reportTemplate, "VereGuide": vereGuide}); err != nil {
+		if err := tmpl.Execute(w, map[string]any{"Dev": s.dev, "Member": authErr == nil, "User": member, "OpenEnrollment": s.openEnrollment, "Progress": progress, "ReportTemplate": reportTemplate, "VereGuide": vereGuide}); err != nil {
 			log.Print(err)
 		}
 	})
@@ -166,6 +166,16 @@ func (s *Server) handler() http.Handler {
 		http.SetCookie(w, &http.Cookie{Name: "vere_session", Value: "", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 		writeJSON(w, 200, map[string]bool{"ok": true})
 	})
+	mux.HandleFunc("GET /workspace", func(w http.ResponseWriter, r *http.Request) {
+		state, err := s.store.snapshot(User{})
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, 200, state)
+	})
+	mux.HandleFunc("GET /workspace/research", s.publicResearch)
+	mux.HandleFunc("GET /workspace/research/{id}", s.publicResearch)
 	mux.HandleFunc("GET /api/v1/research", s.researchHandler)
 	mux.HandleFunc("GET /api/v1/research/{id}", s.researchHandler)
 	mux.HandleFunc("GET /api/v1/state", func(w http.ResponseWriter, r *http.Request) {

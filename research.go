@@ -86,6 +86,14 @@ func (s *Server) researchHandler(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	s.serveResearch(w, r, false)
+}
+
+func (s *Server) publicResearch(w http.ResponseWriter, r *http.Request) {
+	s.serveResearch(w, r, true)
+}
+
+func (s *Server) serveResearch(w http.ResponseWriter, r *http.Request, public bool) {
 	params := r.URL.Query()
 	var id, before int64
 	var err error
@@ -117,6 +125,11 @@ func (s *Server) researchHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	if public {
+		for i := range page.Results {
+			page.Results[i].Experiment.Evidence = ""
+		}
 	}
 	if id != 0 {
 		if len(page.Results) == 0 {

@@ -307,8 +307,11 @@ func (s *Store) snapshot(u User) (State, error) {
 		return out, err
 	}
 	defer tx.Rollback()
-	if err = s.expire(tx); err != nil {
-		return out, err
+	public := u.ID == ""
+	if !public {
+		if err = s.expire(tx); err != nil {
+			return out, err
+		}
 	}
 	scan := func(query string, fn func(*sql.Rows) error) error {
 		rows, e := tx.Query(query)
@@ -426,7 +429,11 @@ func (s *Store) snapshot(u User) (State, error) {
 	if err != nil {
 		return out, err
 	}
-	out.NextAction = out.suggestWork()
+	if public {
+		out.publicView(s.now().Unix())
+	} else {
+		out.NextAction = out.suggestWork()
+	}
 	return out, tx.Commit()
 }
 func artifactExists(tx *sql.Tx, hash string) error {

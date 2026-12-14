@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,5 +55,50 @@ func TestPublicProgress(t *testing.T) {
 		if response.Code != 401 {
 			t.Fatalf("private %s returned %d", path, response.Code)
 		}
+	}
+}
+
+func TestGuestWorkspace(t *testing.T) {
+	f := setup(t)
+	candidate := f.candidate(t)
+	f.pass(t, candidate)
+	task := f.taskReady(t)
+	claim := cmd(t, f, f.other, "claim", task, 0, struct{}{}, "")
+	handler := (&Server{store: f.s}).handler()
+	private := []string{claim.Lease, f.target(t, candidate), f.artifact(t), "Fixture patch", "lease_token", "next_action"}
+	read := func(path string) string {
+		t.Helper()
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest("GET", path, nil))
+		body := response.Body.String()
+		if response.Code != 200 || !strings.Contains(body, "Fixture only") {
+			t.Fatalf("missing published experiment on %s (status %d)", path, response.Code)
+		}
+		for _, value := range private {
+			if strings.Contains(body, value) {
+				t.Fatalf("private field on %s", path)
+			}
+		}
+		return body
+	}
+	board := read("/workspace")
+	if !strings.Contains(board, "Test fixture pass") || !strings.Contains(board, "Measure dispatch") {
+		t.Fatal("guest workspace missing reviews or assignments")
+	}
+	var page researchPage
+	must(t, json.Unmarshal([]byte(read("/workspace/research?outcome=supported")), &page))
+	read("/workspace/research/" + jsonText(page.Results[0].ID))
+	f.now = f.now.Add(4 * time.Hour)
+	var view State
+	must(t, json.Unmarshal([]byte(read("/workspace")), &view))
+	for _, item := range view.Tasks {
+		if item.ID == task && item.State != "ready" {
+			t.Fatal("expired task still appears assigned")
+		}
+	}
+	var stage string
+	must(t, f.s.db.QueryRow("SELECT stage FROM attempts WHERE id=?", claim.ID).Scan(&stage))
+	if stage != "assigned" {
+		t.Fatal("guest read persisted lease expiry")
 	}
 }
