@@ -138,6 +138,7 @@ func (s *Store) publicUpdates(ctx context.Context, actor string, before int64, l
 			update.Path = "/#research/" + strconv.FormatInt(update.Sequence, 10)
 			update.Detail = report.Data.Outcome
 		case "review":
+			update.Path = "/#task/" + task
 			update.Detail = report.Data.Kind + " · " + report.Data.Verdict
 		case "upstream":
 			update.Detail = report.Data.Status

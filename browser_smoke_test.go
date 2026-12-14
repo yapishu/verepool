@@ -30,6 +30,18 @@ func TestResearchBrowser(t *testing.T) {
 	hash, err := f.s.upload(f.author, []byte(patch), "text/x-diff")
 	must(t, err)
 	f.acmd(t, f.author, "candidate", claim.ID, Patch{strings.Repeat("b", 40), hash, "Fixture patch"})
+	f.acmd(t, f.verifier, "review", claim.ID, ReviewInput{Kind: "verification", Check: "correctness", Verdict: "pass", Target: f.target(t, claim.ID), Summary: "Compared **result nouns** independently.", Evidence: f.artifact(t)})
+	second := cmd(t, f, f.author, "claim", f.taskReady(t), 0, map[string]any{}, "")
+	f.acmd(t, f.author, "thesis", second.ID, Thesis{"second hypothesis", "source", "paired", "slower", "ownership"})
+	f.acmd(t, f.author, "experiment", second.ID, Experiment{"supported", "dispatch_loop 8.2->6.1 us (-25.6%)", f.artifact(t), "host", "fixture", strings.Repeat("a", 40)})
+	f.acmd(t, f.author, "candidate", second.ID, Patch{strings.Repeat("c", 40), hash, "Second patch"})
+	for _, verdict := range []string{"pass", "fail"} {
+		summary := "Superseded result"
+		if verdict == "fail" {
+			summary = "Incorrect bail on empty input."
+		}
+		f.acmd(t, f.verifier, "review", second.ID, ReviewInput{Kind: "verification", Check: "correctness", Verdict: verdict, Target: f.target(t, second.ID), Summary: summary, Evidence: f.artifact(t)})
+	}
 	_, token, err := f.s.addUser("reader", "contributor")
 	must(t, err)
 	handler := (&Server{store: f.s}).handler()
@@ -40,7 +52,7 @@ func TestResearchBrowser(t *testing.T) {
 	defer s.Close()
 	guest := httptest.NewServer(handler)
 	defer guest.Close()
-	page, err := f.s.research(t.Context(), 0, 0, "", "")
+	page, err := f.s.research(t.Context(), 0, 0, "fixture hypothesis", "")
 	must(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
@@ -53,7 +65,12 @@ func TestResearchBrowser(t *testing.T) {
 		{s.URL + "/tasks/" + task, []string{"Copy agent instruction", `record="` + task + `"`, "<h2>Correctness argument</h2>", "path/file.c", "new.c", "2 files", "4 unchanged lines", "+&lt;sample&gt;literal&lt;/sample&gt;", "Download patch"}},
 		{guest.URL + "/#board", []string{"Measure dispatch", "Sign in", "Overview"}},
 		{guest.URL + "/#research", []string{"fixture hypothesis", "Correctness argument"}},
-		{guest.URL + "/#task/" + task, []string{"Independent reviews", "Sign in to inspect the patch", "Correctness argument"}},
+		{guest.URL + "/#task/" + task, []string{"Independent reviews", "<strong>result nouns</strong>", "Sign in to inspect the patch", "Correctness argument"}},
+		{guest.URL + "/#reviews", []string{"Passed checks", "Failed checks", "Incorrect bail on empty input.", "correctness · pass"}},
+		{guest.URL + "/#reviews/notes", []string{"<strong>result nouns</strong>", "Incorrect bail on empty input.", "Contributor benchmarks"}},
+		{guest.URL + "/#reviews/passed", []string{"<strong>result nouns</strong>", "Pending · performance · resources · machine review", "<td>Fixture</td>", `<td class="align-right">8 ms</td>`}},
+		{guest.URL + "/#reviews/failed", []string{"Incorrect bail on empty input.", "<td>dispatch_loop</td><td>8.2 us</td><td>6.1 us</td><td>-25.6%</td>"}},
+		{s.URL + "/#reviews/passed", []string{"Download evidence", "correctness · pass", "<strong>result nouns</strong>"}},
 		{guest.URL + "/#people", []string{"Contributors", "Accepted patches"}},
 	} {
 		cmd := exec.CommandContext(ctx, chrome, "--headless", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--user-data-dir="+t.TempDir(), "--virtual-time-budget=3000", "--dump-dom", tc.url)
@@ -65,6 +82,13 @@ func TestResearchBrowser(t *testing.T) {
 					t.Fatalf("%s shows %q to guests", tc.url, private)
 				}
 			}
+		}
+		if strings.Contains(tc.url, "#reviews") && strings.Contains(string(html), "Superseded result") {
+			t.Fatal("reviews list includes a superseded verdict")
+		}
+		if strings.HasSuffix(tc.url, "/passed") && strings.Contains(string(html), "Incorrect bail") ||
+			strings.HasSuffix(tc.url, "/failed") && strings.Contains(string(html), "result nouns") {
+			t.Fatal("reviews filter includes a different verdict")
 		}
 		if strings.Contains(string(html), "omitted-context-marker") || strings.Contains(string(html), "collapsed-file-marker") {
 			t.Fatal("initial preview includes folded context or file body")

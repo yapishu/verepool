@@ -860,3 +860,31 @@ pool-diff { display: block; min-width: 0; margin: .65rem 0; }
 .diff-del { background: #f3e1de; color: #652d2a; }
 .diff-hunk, .diff-meta, .diff-gap { color: var(--muted); background: var(--surface); }
 .diff-download { display: inline-block; margin: .5rem 0; font-size: .85rem; }
+
+.review-tabs { height: auto; flex-wrap: wrap; gap: 0 24px; margin-bottom: 20px; }
+.review-tabs a { padding-block: 8px; gap: 6px; }
+.review-tabs [aria-current] { color: var(--ink); border-color: currentColor; }
+.badge.red { color: #ac3225; font-weight: 600; }
+.review-results, .review-queue { table-layout: fixed; overflow-wrap: anywhere; }
+.review-results > thead th:first-child { width: 36%; }
+.review-queue > thead th:nth-child(2) { width: 18%; }
+.review-results > tbody > tr > td { padding-block: 18px; }
+.review-results h3 { margin: 0; font-size: 1rem; }
+.review-results .muted { margin: 6px 0 10px; }
+.benchmarks table { margin: 0; width: 100%; font-size: .8rem; }
+.benchmarks th { text-transform: none; letter-spacing: normal; white-space: normal; }
+.benchmarks td:first-child { width: auto; }
+.benchmarks td { overflow-wrap: normal; }
+.benchmark-label { display: none; }
+@media (max-width: 960px) {
+  .review-results, .review-results > tbody, .review-results > tbody > tr,
+  .review-queue, .review-queue > tbody, .review-queue > tbody > tr { display: block; }
+  .review-results > thead, .review-queue > thead { display: none; }
+  .review-results > tbody > tr > td, .review-queue > tbody > tr > td {
+    display: block; width: 100%; border: 0; padding: 4px 0;
+  }
+  .review-results > tbody > tr, .review-queue > tbody > tr {
+    border-bottom: 1px solid var(--line); padding: 12px 0;
+  }
+  .benchmark-label { display: block; color: var(--muted); margin-bottom: 8px; }
+}

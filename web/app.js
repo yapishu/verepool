@@ -241,15 +241,7 @@ function render() {
     return;
   }
   if (page === "reviews") {
-    header("Reviews");
-    const tasks = state.tasks.filter((t) => t.state === "review");
-    const rows = (items) => items.map(t => {
-      const a = activeAttempt(t);
-      return `<tr><td><a href="#task/${esc(t.id)}">${esc(t.title)}</a></td><td>${profileLink(a.owner)}</td><td>${esc(a.stage === "human" ? a.experiment?.summary : reviewSummary(a))}</td></tr>`;
-    }).join("");
-    const queue = (title,items,column,none) => `<section class="panel"><h2>${title} <span class="count">${items.length}</span></h2>${items.length ? `<div class="table-wrap"><table><thead><tr><th>Task</th><th>Contributor</th><th>${column}</th></tr></thead><tbody>${rows(items)}</tbody></table></div>` : `<p class="muted">${none}</p>`}</section>`;
-    $("#content").innerHTML = queue("Ready for selection",tasks.filter(t => activeAttempt(t)?.stage === "human"),"Reported result","No independently checked patches yet.") +
-      queue("Review in progress",tasks.filter(t => activeAttempt(t)?.stage !== "human"),"Latest checks","No other candidates in review.");
+    renderReviews(id);
     return;
   }
   if (page === "policy") {
@@ -283,17 +275,120 @@ function render() {
   }
   location.hash = "board";
 }
-function reviewSummary(a) {
-  const reviews = state.reviews.filter(
-      (r) => r.candidate_id === a.candidate_id,
-    ),
-    latest = new Map();
-  reviews.forEach((r) => latest.set(r.kind + ":" + r.check, r));
-  return (
-    [...latest.values()]
-      .map((r) => `${r.check || r.kind}: ${r.verdict}`)
-      .join(" · ") || "Independent review needed"
-  );
+function reviewsFor(candidateID) {
+  return state.reviews.filter((r) => r.candidate_id === candidateID).reverse();
+}
+function latestReviews(reviews) {
+  // Reviews arrive newest first here. Each check has its own verdict.
+  const latest = new Map();
+  for (const r of reviews) {
+    const key = r.kind === "verification" ? "verification:" + r.check : r.kind;
+    if (!latest.has(key)) latest.set(key, r);
+  }
+  return [...latest.values()];
+}
+function reviewBadge(r) {
+  const color = ["pass", "accept"].includes(r.verdict) ? "green" :
+    ["fail", "reject"].includes(r.verdict) ? "red" : "amber";
+  return badge(`${r.kind === "verification" ? r.check : r.kind} · ${r.verdict}`, color);
+}
+function reviewNote(r) {
+  return `<article class="convention">${reviewBadge(r)}
+    <p class="muted">${profileLink(r.actor)} · ${esc(new Date(r.created).toLocaleString())}</p>
+    ${markdown(r.body.summary)}${member ? artifact(r.body.evidence) : ""}
+    ${r.body.findings?.length ? pretty(r.body.findings) : ""}</article>`;
+}
+function reviewHistory(candidate) {
+  const reviews = reviewsFor(candidate.id);
+  const latest = latestReviews(reviews);
+  const older = reviews.filter(r => !latest.includes(r));
+  return latest.map(reviewNote).join("") +
+    (older.length ? `<details><summary>Previous verdicts (${older.length})</summary>${older.map(reviewNote).join("")}</details>` : "");
+}
+function benchmarkResults(experiment) {
+  // Preserve the contributor's units, controls and Markdown table formatting.
+  const report = document.createElement("template");
+  report.innerHTML = parser.render(experiment.summary);
+  const tables = [...report.content.querySelectorAll("table")].filter(table =>
+    /workload|benchmark|baseline/i.test(table.tHead?.textContent || ""));
+  let results = tables.map(table => table.outerHTML).join("");
+  if (!results) {
+    // Some reports give each pair inline as "workload 10.2->8.1 us (-20%)".
+    const pairs = [...experiment.summary.matchAll(/(?<![\w.-])([\w.-]+) (\d+(?:\.\d+)?)->(\d+(?:\.\d+)?) (us|µs|ns|ms) \(([^()\n]+)\)/g)];
+    if (pairs.length) {
+      results = `<table><thead><tr><th>Workload</th><th>Baseline</th><th>Candidate</th><th>Change</th></tr></thead>
+        <tbody>${pairs.map(([,name,b,c,unit,change]) =>
+          `<tr><td>${esc(name)}</td><td>${b} ${unit}</td><td>${c} ${unit}</td><td>${esc(change)}</td></tr>`).join("")}</tbody></table>`;
+    }
+  }
+  return `<div class="markdown benchmarks">${results || report.innerHTML}</div>
+    ${results ? `<details><summary>Full experiment report</summary><div class="markdown">${report.innerHTML}</div></details>` : ""}
+    ${member ? artifact(experiment.evidence) : ""}`;
+}
+function reviewStatus({task, attempt, reviews}) {
+  if (attempt.stage === "human") return "Ready for selection";
+  if (attempt.stage !== "machine") return esc(attempt.outcome || attempt.stage);
+  const pending = policyFor(task).policy.required_checks.filter(check =>
+    !reviews.some(r => r.kind === "verification" && r.check === check));
+  if (!reviews.some(r => r.kind === "machine")) pending.push("machine review");
+  return pending.length ? "Pending · " + esc(pending.join(" · ")) : "In review";
+}
+function renderReviews(view) {
+  header("Reviews");
+  const candidates = [];
+  for (const task of state.tasks) {
+    const attempt = activeAttempt(task);
+    if (!attempt?.candidate_id) continue;
+    const candidate = state.candidates.find(c => c.id === attempt.candidate_id);
+    const reviews = latestReviews(reviewsFor(candidate.id));
+    candidates.push({task, attempt, candidate, reviews});
+  }
+  const queue = candidates.filter(x => x.task.state === "review");
+  const notes = candidates.filter(x => x.reviews.length);
+  const views = {
+    queue: ["Review queue", queue],
+    notes: ["Review notes", notes],
+    passed: ["Passed checks", notes.filter(x => x.reviews.some(r => r.verdict === "pass"))],
+    failed: ["Failed checks", notes.filter(x => x.reviews.some(r => r.verdict === "fail"))],
+  };
+  if (!Object.hasOwn(views, view)) view = "queue";
+  const tabs = Object.entries(views).map(([id, [label, items]]) =>
+    `<a href="#reviews${id === "queue" ? "" : "/" + id}"${id === view ? ' aria-current="page"' : ""}>${label} <span class="count">${items.length}</span></a>`).join("");
+  const nav = `<nav class="review-tabs" aria-label="Review filters">${tabs}</nav>`;
+  const title = ({task}) => `<a href="#task/${esc(task.id)}">${esc(task.title)}</a>`;
+  if (view !== "queue") {
+    const [label, items] = views[view];
+    const rows = items.map(item => {
+      const {attempt, candidate, reviews} = item;
+      return `<tr><td><h3>${title(item)}</h3>
+        <p class="muted">${profileLink(attempt.owner)} · <code>${esc(candidate.commit.slice(0,12))}</code><br>${reviewStatus(item)}</p>
+        ${reviews.map(reviewNote).join("")}</td>
+        <td><div class="benchmark-label">Contributor benchmarks</div>${benchmarkResults(attempt.experiment)}</td></tr>`;
+    }).join("");
+    $("#content").innerHTML = nav + (items.length ? `
+      <p class="muted">A patch can pass one check and fail another. Performance requires a separate check.</p>
+      <table class="review-results" aria-label="${label}"><thead><tr><th>Task and review notes</th><th>Contributor benchmarks</th></tr></thead><tbody>${rows}</tbody></table>`
+      : empty("No " + label.toLowerCase()));
+    return;
+  }
+  const section = (heading, items, none) => {
+    const rows = items.map(item => {
+      const {attempt, reviews} = item;
+      const failures = reviews.filter(r => r.verdict === "fail");
+      const other = reviews.filter(r => r.verdict !== "fail");
+      return `<tr><td>${title(item)}</td><td>${profileLink(attempt.owner)}</td><td>
+        ${!reviews.length ? "Independent review needed" : ""}
+        ${failures.map(reviewNote).join("")}
+        ${other.length ? `<details><summary>${other.map(reviewBadge).join(" · ")} · Notes</summary>${other.map(reviewNote).join("")}</details>` : ""}
+        ${attempt.stage === "human" ? `<details><summary>Reported result</summary>${benchmarkResults(attempt.experiment)}</details>` : ""}
+      </td></tr>`;
+    }).join("");
+    return `<section class="panel"><h2>${heading} <span class="count">${items.length}</span></h2>
+      ${items.length ? `<div class="table-wrap"><table class="review-queue"><thead><tr><th>Task</th><th>Contributor</th><th>Latest checks</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="muted">${none}</p>`}</section>`;
+  };
+  $("#content").innerHTML = nav +
+    section("Ready for selection", queue.filter(x => x.attempt.stage === "human"), "No independently checked patches yet.") +
+    section("Review in progress", queue.filter(x => x.attempt.stage !== "human"), "No other candidates in review.");
 }
 async function renderResearch(id) {
   const route = location.hash;
@@ -416,6 +511,8 @@ function taskDetail(id) {
   );
   $("#content").innerHTML =
     `<a class="back" href="#board">Back to tasks</a> · <a href="#research?q=${encodeURIComponent(t.id)}">Research from this task</a><div class="detail-grid section-gap"><div><section class="panel"><div class="list-title"><h2>Assignment</h2>${badge(a?.stage || t.state, "green")}</div>${markdown(t.body)}<div class="actions">${actions}</div><pool-handoff kind="task" record="${esc(t.id)}"></pool-handoff><p><a href="/static/report-template.md">Markdown report template</a></p>${own && a.lease_token ? `<p class="muted">Lease expires ${new Date(a.lease_until * 1000).toLocaleTimeString()}. Renew it while working.</p>` : ""}</section>${
+      candidate ? `<section class="panel"><h2>Independent reviews</h2>${reviewHistory(candidate) || '<p class="muted">No reviews submitted.</p>'}</section>` : ""
+    }${
       a
         ? `<section class="panel"><h2>Thesis</h2>${
             a.thesis.hypothesis
@@ -430,17 +527,9 @@ function taskDetail(id) {
         : ""
     }${
       candidate
-        ? `<section class="panel"><h2>Sealed candidate</h2>${patchViewer(candidate, true)}${member ? `<details><summary>Review metadata</summary><dl class="kv"><dt>Commit</dt><dd><code>${esc(candidate.commit)}</code></dd><dt>Review target</dt><dd><code>${esc(candidate.target)}</code></dd></dl><details><summary>Inspect exact review manifest</summary>${pretty(candidate.manifest)}</details></details>` : ""}</section><section class="panel"><h2>Independent reviews</h2>${
-            state.reviews
-              .filter((r) => r.candidate_id === candidate.id)
-              .map(
-                (r) =>
-                  `<div class="convention">${badge(r.check || r.kind)} ${badge(r.verdict, r.verdict === "pass" || r.verdict === "accept" ? "green" : "amber")}${markdown(r.body.summary)}<p class="muted">${profileLink(r.actor)} · ${esc(new Date(r.created).toLocaleString())}</p>${artifact(r.body.evidence)}${r.body.findings?.length ? pretty(r.body.findings) : ""}</div>`,
-              )
-              .join("") || '<p class="muted">No reviews submitted.</p>'
-          }</section>`
+        ? `<section class="panel"><h2>Sealed candidate</h2>${patchViewer(candidate, true)}${member ? `<details><summary>Review metadata</summary><dl class="kv"><dt>Commit</dt><dd><code>${esc(candidate.commit)}</code></dd><dt>Review target</dt><dd><code>${esc(candidate.target)}</code></dd></dl><details><summary>Inspect exact review manifest</summary>${pretty(candidate.manifest)}</details></details>` : ""}</section>`
         : ""
-    }${earlierPatches.length ? `<section class="panel"><h2>Earlier patches</h2>${earlierPatches.map(c => patchViewer(c)).join("")}</section>` : ""}${history.length ? `<section class="panel"><h2>Earlier attempts</h2>${history.map((x) => `<details><summary>${profileLink(x.owner)} · ${esc(x.outcome || x.stage)}</summary>${pretty(x)}</details>`).join("")}</section>` : ""}</div><div><section class="panel"><h2>Task packet</h2><dl class="kv"><dt>Contributor</dt><dd>${a ? profileLink(a.owner) : "Unassigned"}</dd><dt>Policy</dt><dd>v${t.policy_id}</dd><dt>Baseline</dt><dd><code>${esc(t.baseline)}</code></dd><dt>Priority</dt><dd>${t.priority}</dd></dl>${a ? `<a href="/api/v1/attempts/${a.id}/packet" target="_blank">Open agent task packet</a>` : ""}<h3>Required checks</h3><div class="steps">${p.policy.required_checks.map((c) => badge(c)).join("")}</div>${Object.entries(
+    }${earlierPatches.length ? `<section class="panel"><h2>Earlier patches</h2>${earlierPatches.map(c => patchViewer(c) + reviewHistory(c)).join("")}</section>` : ""}${history.length ? `<section class="panel"><h2>Earlier attempts</h2>${history.map((x) => `<details><summary>${profileLink(x.owner)} · ${esc(x.outcome || x.stage)}</summary>${pretty(x)}</details>`).join("")}</section>` : ""}</div><div><section class="panel"><h2>Task packet</h2><dl class="kv"><dt>Contributor</dt><dd>${a ? profileLink(a.owner) : "Unassigned"}</dd><dt>Policy</dt><dd>v${t.policy_id}</dd><dt>Baseline</dt><dd><code>${esc(t.baseline)}</code></dd><dt>Priority</dt><dd>${t.priority}</dd></dl>${a ? `<a href="/api/v1/attempts/${a.id}/packet" target="_blank">Open agent task packet</a>` : ""}<h3>Required checks</h3><div class="steps">${p.policy.required_checks.map((c) => badge(c)).join("")}</div>${Object.entries(
       p.policy.check_criteria || {},
     )
       .map(
